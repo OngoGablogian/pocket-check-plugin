@@ -147,6 +147,9 @@ adding everything else. Only `Cores/jotego.*` cores are looked at, and only one 
   shows what changed, e.g. `instance.data_slots[0].filename: '1942b.rom' -> '1942.rom'`.
 - **Cores**: the files in `Cores/jotego.<core>/` are compared with jtbin's; the report shows the version change from
   `core.json`. `.json` files there only count as changed when their content differs (not their formatting).
+- **Leftover core files**: files in your `Cores/jotego.<core>/` folder that jtbin's core no longer has (for example
+  `updaters.json` left over from a beta build) are listed in the report notes so you can delete them by hand. The
+  updater never deletes them itself.
 - **Display modes kept**: display modes (the Pocket's screen filters) in your `video.json` that jtbin's doesn't have,
   added by hand or by Pupdate, are kept when the core is updated, and extra display modes alone don't count as an
   update.
@@ -187,6 +190,22 @@ Each update makes its own backup folder, named after the date and time (UTC). Th
 To undo, copy the contents of that folder (`Assets`, `Presets` and/or `Cores`) onto the SD card root and let the
 folders **merge**, choosing to replace the files that already exist. Don't replace whole folders: the backup only
 has the files that were changed, so replacing a folder would delete every other game, preset and ROM in it.
+
+- **Windows (File Explorer)**: copy the backup's folders onto the card root and choose **Replace the files in the
+  destination** when asked. Don't choose **Skip**.
+- **macOS**: Finder's **Merge** (hold Option while dragging) keeps whichever copy of a file is *newer*. The update
+  always writes its files just after the backup, so Finder keeps the updated files and nothing is restored. Use
+  `ditto` in Terminal instead, which merges the folders and always replaces the files with the backup's copies:
+
+  ```sh
+  ditto "/Volumes/POCKET/plugins/OngoGablogian.pocket-check-plugin/Backups/2026-12-07_221151" /Volumes/POCKET
+  ```
+
+  Change `POCKET` to your SD card's name and the date to the backup you want. For a backup made by the command-line
+  tool, use its `Pocket-Check-Backups/<date_time>` folder instead.
+- **Linux**: `cp -a "<backup folder>/." /path/to/card/` does the same.
+
+To check it worked, open one of the restored files, or run the check again: the same updates should be listed again.
 
 ## Comparing two jtbin folders
 

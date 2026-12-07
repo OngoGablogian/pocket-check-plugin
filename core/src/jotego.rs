@@ -315,6 +315,9 @@ pub struct CorePlan {
     pub gone: Vec<String>,
     /// card JSONs renamed on the card and matched to jtbin's by ROM ("path   = jtbin: name")
     pub renamed: Vec<String>,
+    /// files in the card's core folder that jtbin's core no longer has (left alone; the user
+    /// can delete them by hand), e.g. updaters.json left over from a beta build
+    pub stale: Vec<String>,
     /// jtbin JSONs that don't parse (not used)
     pub bad_upstream: Vec<String>,
     pub core_files: Vec<CoreFileUpdate>,
@@ -407,6 +410,23 @@ pub fn plan_core(card: &mut Fs, core: &str, bundle: &Bundle) -> CorePlan {
                 plan.core_files.push(CoreFileUpdate { card_path: p, is_new: false, bytes: out, kept_display_modes: kept });
             }
         }
+    }
+
+    // files in the card's core folder that jtbin's core no longer has (only reported)
+    if !up_core.is_empty() {
+        let known: HashSet<String> = up_core.iter().map(|(s, _)| s.to_lowercase()).collect();
+        if let Some(cdir) = find_ci(card, "Cores", &lc) {
+            let top = format!("Cores/{cdir}");
+            for (dir, names) in card.walk(&top, &|_| false) {
+                for n in names.iter().filter(|n| !junk(n)) {
+                    let path = fsx::join(&dir, n);
+                    if !known.contains(&path[top.len() + 1..].to_lowercase()) {
+                        plan.stale.push(path);
+                    }
+                }
+            }
+        }
+        plan.stale.sort_by_key(|s| s.to_lowercase());
     }
 
     // game JSONs on the card
@@ -818,13 +838,19 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
         .iter()
         .flat_map(|p| p.bad_upstream.iter().map(move |b| format!("{}: {b}", p.core)))
         .collect();
+    let stale: Vec<String> = plans.iter().flat_map(|p| p.stale.iter().cloned()).collect();
     let renamed_note: &[String] = if renamed_updates { &[] } else { &renamed };
-    if !up_to_date.is_empty() || !gone.is_empty() || !bad.is_empty() || !renamed_note.is_empty() {
+    if !up_to_date.is_empty() || !gone.is_empty() || !bad.is_empty() || !renamed_note.is_empty() || !stale.is_empty() {
         lines.push("---- Notes (nothing to do) ----".to_string());
         section(&mut lines, RENAMED, renamed_note);
         section(&mut lines, "Up to date", &up_to_date);
         section(&mut lines, "JSON files on the card that couldn't be matched to jtbin (left alone)", &gone);
         section(&mut lines, "jtbin JSON files that aren't valid JSON (skipped)", &bad);
+        section(
+            &mut lines,
+            "Files in core folders that jtbin's cores no longer have (left alone - delete them by hand if you don't need them)",
+            &stale,
+        );
     }
 
     let s = summarize(plans);

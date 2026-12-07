@@ -23,6 +23,9 @@ v0.3.0 - 2026-12-07
         under JSON updates and Written). Unclear
         cases are left alone, with the reason in the report
       - JSON files that can't be matched are listed with the reason
+      - files in a card's core folder that jtbin's core no longer has (e.g.
+        updaters.json left over from a beta build) are listed in the report notes, to
+        delete by hand; they are never deleted automatically
       - only content changes count (not formatting); the report shows what changed
       - two ways to update: JSON files only, or JSON files and cores (/Cores/jotego.*);
         .json files in the core folder (video.json etc.) also only count as changed when
