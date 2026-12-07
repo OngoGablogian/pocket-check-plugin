@@ -259,32 +259,7 @@ The report has a header with the date and what was skipped, then one `== Categor
 problem, followed by notes, the ignored items and a final line such as `12 problem(s) found.` or
 `No problems found.`
 
-## For developers
-
-### How the repo is laid out
-
-| Folder | What's in it |
-| --- | --- |
-| `core/` | Shared by both builds: **the card check and its report** (`check.rs`), the ignore list (`ignore.rs`), the **Jotego updater** (`jotego.rs`), the **jtbin compare** (`compare.rs`), JSON change details (`jsondiff.rs`), a zip reader (`zip.rs`), file helpers and wildcards (`fsx.rs`), manifest and CRC32. |
-| `cli/` | The command-line tool: option parsing, the double-click menu, downloads (via `curl`), ignore list and backups next to the program, report files. |
-| `plugin/` | The plugin: menus, downloads (the host's HTTP; `plugin.json` allows `raw.githubusercontent.com`), and where its files go on the SD card. |
-| `demo_host/` | The pocket-plugin template's test app, for trying the plugin on your computer. |
-
-The version number lives in one place: `version` under `[workspace.package]` in the root `Cargo.toml`.
-The tool, the plugin and the report header all use it.
-
-### Adding a feature or fixing a check
-
-1. Make the change in `core/src/check.rs`. If it needs a new setting, add it to `Opts` there (with its default in
-   `impl Default for Opts`).
-2. If it's a new setting, give the tool a flag in `cli/src/main.rs` (`parse_args`, `HELP` and where `Opts` is
-   filled in). If it makes sense in the plugin, add it to the menu in `plugin/src/lib.rs`; otherwise the plugin
-   just uses the default.
-3. Bump the version in the root `Cargo.toml` and add an entry to `CHANGELOG.txt`.
-4. Build both with `build.ps1` / `build.sh`, or push and let GitHub build them; push a version tag to release
-   (below).
-
-### Building
+## Building
 
 Install Rust from <https://rustup.rs>, then from the repo folder:
 
@@ -301,36 +276,6 @@ To try the plugin in the demo host app against a copy of a Pocket SD card (or a 
 ```sh
 cargo run -p demo_host -- --folder-plugin ./target/wasm32-wasip1/release --pocket-path /path/to/pocket-sd --host-folder ./host_folder
 ```
-
-### GitHub builds and releases
-
-`.github/workflows/build.yml` runs on every push to any branch: it runs the tests and builds the tool for Windows,
-macOS and Linux plus the plugin. The files can be downloaded from the run's page in the **Actions** tab (under
-**Artifacts**), so you can try a build before releasing it. Plain pushes never make a release.
-
-A release is only made when you push a version tag:
-
-1. Bump `version` in the root `Cargo.toml` and add the entry to `CHANGELOG.txt` (`v0.3.1 - <date>` followed by
-   indented lines), and commit.
-2. Tag that commit and push the tag:
-
-   ```sh
-   git tag v0.3.1
-   git push origin v0.3.1
-   ```
-
-The workflow builds everything again, then creates the `v0.3.1` release with `plugin.wasm`, `plugin.json`, a
-`Pocket-Check-v0.3.1-<system>.zip` for each system and `SHA256SUMS.txt`. The notes are that version's
-`CHANGELOG.txt` entry plus the checksums.
-
-- Tags look like `v1.2.3` or `1.2.3`. `-beta` / `-rc` tags (`v0.3.1-beta1`) make a **pre-release**, which updater apps
-  don't treat as the latest release, so it's safe for testing. Other tags build but make no release.
-- The tag has to match the version in `Cargo.toml` (`v0.3.1` / `v0.3.1-beta1` for `0.3.1`), or the release step stops
-  with an error, so a release can't go out with the wrong version inside.
-- If any build fails, no release is made. Re-running the failed jobs finishes the release.
-
-Updater apps find the plugin's `plugin.wasm` / `plugin.json` in the latest release and use the release title (the tag)
-as its version.
 
 Built on the [pocket-plugin](https://github.com/openfpga-library/pocket-plugin) template; see its README for how
 plugins and host apps talk to each other.
