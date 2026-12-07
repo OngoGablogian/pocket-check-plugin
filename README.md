@@ -137,6 +137,12 @@ adding everything else. Only `Cores/jotego.*` cores are looked at, and only one 
 - **Moved games**: JSONs are matched by file name inside the core's folder, so a game you moved out of
   `_alternatives` (or into any other subfolder) is still found, and its update is written **where it is on your
   card**. It is never put back into `_alternatives`.
+- **Renamed games**: a game JSON you renamed (e.g. to match the MAME name) has no name match, so it's matched to the
+  one jtbin game that loads the same ROM file(s) in its `data_slots` (save files and beta / key files like `beta.bin`
+  don't count). Its Input and Interact presets follow it, because the Pocket links presets to their game by the same
+  file name. Updates keep your file name, and the report lists every rename match (in its own section, and labelled
+  in **JSON updates** and **Written**). If it isn't clear-cut (two jtbin games load the same ROM, or two files on your
+  card match the same jtbin game), nothing is guessed: the file is left alone and the report says why.
 - **What counts as updated**: the JSON content differs. Formatting / whitespace-only changes don't count. The report
   shows what changed, e.g. `instance.data_slots[0].filename: '1942b.rom' -> '1942.rom'`.
 - **Cores**: the files in `Cores/jotego.<core>/` are compared with jtbin's; the report shows the version change from
@@ -186,6 +192,7 @@ It compares the Pocket Assets instance JSONs and writes `Pocket-Check-jtbin-Comp
 - **Cores added / removed** (with how many games they have)
 - **Games added / removed**
 - **Games moved**, e.g. from `_alternatives/` to the main folder
+- **Games renamed**: a game whose JSON file name changed, matched by the ROM file(s) it loads
 - **Games updated**, with what changed in each JSON
 - **Core versions changed**, from each core's `core.json`
 
@@ -245,7 +252,8 @@ The tool, the plugin and the report header all use it.
    filled in). If it makes sense in the plugin, add it to the menu in `plugin/src/lib.rs`; otherwise the plugin
    just uses the default.
 3. Bump the version in the root `Cargo.toml` and add an entry to `CHANGELOG.txt`.
-4. Build both with `build.ps1` / `build.sh`, or push and let GitHub build them (below).
+4. Build both with `build.ps1` / `build.sh`, or push and let GitHub build them; push a version tag to release
+   (below).
 
 ### Building
 
@@ -267,14 +275,33 @@ cargo run -p demo_host -- --folder-plugin ./target/wasm32-wasip1/release --pocke
 
 ### GitHub builds and releases
 
-`.github/workflows/build.yml` runs on every push: it runs the tests and builds the tool for Windows, macOS and
-Linux plus the plugin. The files can be downloaded from the run's page in the **Actions** tab (under
-**Artifacts**), so you can try a build before releasing it.
+`.github/workflows/build.yml` runs on every push to any branch: it runs the tests and builds the tool for Windows,
+macOS and Linux plus the plugin. The files can be downloaded from the run's page in the **Actions** tab (under
+**Artifacts**), so you can try a build before releasing it. Plain pushes never make a release.
 
-To release: bump the version, then create a GitHub release with a tag and title like `v0.3.0`. The same workflow
-attaches `plugin.wasm`, `plugin.json` and a `Pocket-Check-v0.3.0-<system>.zip` for each system to the release.
-Updater apps find the plugin's `plugin.wasm` / `plugin.json` in the latest release and use the release title as
-its version.
+A release is only made when you push a version tag:
+
+1. Bump `version` in the root `Cargo.toml` and add the entry to `CHANGELOG.txt` (`v0.3.1 - <date>` followed by
+   indented lines), and commit.
+2. Tag that commit and push the tag:
+
+   ```sh
+   git tag v0.3.1
+   git push origin v0.3.1
+   ```
+
+The workflow builds everything again, then creates the `v0.3.1` release with `plugin.wasm`, `plugin.json`, a
+`Pocket-Check-v0.3.1-<system>.zip` for each system and `SHA256SUMS.txt`. The notes are that version's
+`CHANGELOG.txt` entry plus the checksums.
+
+- Tags look like `v1.2.3` or `1.2.3`. `-beta` / `-rc` tags (`v0.3.1-beta1`) make a **pre-release**, which updater apps
+  don't treat as the latest release, so it's safe for testing. Other tags build but make no release.
+- The tag has to match the version in `Cargo.toml` (`v0.3.1` / `v0.3.1-beta1` for `0.3.1`), or the release step stops
+  with an error, so a release can't go out with the wrong version inside.
+- If any build fails, no release is made. Re-running the failed jobs finishes the release.
+
+Updater apps find the plugin's `plugin.wasm` / `plugin.json` in the latest release and use the release title (the tag)
+as its version.
 
 Built on the [pocket-plugin](https://github.com/openfpga-library/pocket-plugin) template; see its README for how
 plugins and host apps talk to each other.

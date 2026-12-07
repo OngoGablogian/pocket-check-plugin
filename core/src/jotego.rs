@@ -17,7 +17,7 @@
 
 use crate::fsx::{self, Fs, basename, dirname, glob};
 use crate::jsondiff;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Where the per-core zips are published (jotego.jt1942.zip, ...).
@@ -199,6 +199,30 @@ fn find_ci(card: &mut Fs, dir: &str, name_lc: &str) -> Option<String> {
     card.listdir(dir).into_iter().find(|n| n.to_lowercase() == name_lc)
 }
 
+/// Files that say nothing about which game a JSON is (beta / key files, saves).
+const NOT_ROMS: [&str; 5] = ["beta.bin", "jtbeta.zip", "jtpatreon.bin", "coinopkey.bin", "crtcfg.bin"];
+
+/// The ROM files an instance JSON loads (lower-case file names, sorted): what identifies the game
+/// when its JSON was renamed. Empty if it lists none.
+pub fn rom_signature(v: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = v
+        .get("instance")
+        .and_then(|i| i.get("data_slots"))
+        .and_then(|d| d.as_array())
+        .map(|slots| {
+            slots
+                .iter()
+                .filter_map(|s| s.get("filename").and_then(|f| f.as_str()))
+                .map(|f| basename(&f.replace('\\', "/")).to_lowercase())
+                .filter(|f| !f.is_empty() && !f.ends_with(".sav") && !NOT_ROMS.contains(&f.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn version_of(core_json: &[u8]) -> Option<String> {
     let v = fsx::parse_json(core_json).ok()?;
     let meta = v.get("core")?.get("metadata")?;
@@ -230,6 +254,8 @@ pub struct JsonUpdate {
     pub card_path: String,
     /// jtbin's folder for it under the core folder, when that differs from the card ("_alternatives")
     pub moved_from: Option<String>,
+    /// jtbin's file name, when the file was renamed on the card (matched by ROM)
+    pub renamed_from: Option<String>,
     pub details: Vec<String>,
     pub bytes: Vec<u8>,
 }
@@ -285,8 +311,10 @@ pub struct CorePlan {
     /// game JSONs on the card that were compared, per kind (Assets, Input, Interact)
     pub checked: [usize; 3],
     pub json: Vec<JsonUpdate>,
-    /// card JSONs jtbin doesn't have (left alone)
+    /// card JSONs that couldn't be matched to jtbin's, with the reason (left alone)
     pub gone: Vec<String>,
+    /// card JSONs renamed on the card and matched to jtbin's by ROM ("path   = jtbin: name")
+    pub renamed: Vec<String>,
     /// jtbin JSONs that don't parse (not used)
     pub bad_upstream: Vec<String>,
     pub core_files: Vec<CoreFileUpdate>,
@@ -404,19 +432,146 @@ pub fn plan_core(card: &mut Fs, core: &str, bundle: &Bundle) -> CorePlan {
         }
     }
 
+    // ---- 1) match each card JSON to jtbin's by kind / platform / file name
+    struct CardJson {
+        path: String,
+        kind: Kind,
+        plat_lc: String,
+        sub: String,
+    }
+    let name_lc = |c: &CardJson| basename(&c.sub).to_lowercase();
+    // (card JSON, jtbin sub-path, jtbin bytes, jtbin's file name if renamed on the card)
+    let mut matched: Vec<(CardJson, String, &Vec<u8>, Option<String>)> = Vec::new();
+    let mut unmatched: Vec<CardJson> = Vec::new();
+    let mut used_assets: HashSet<(String, String)> = HashSet::new();
+    let mut card_assets: HashMap<(String, String), bool> = HashMap::new(); // (plat, name) -> matched by name
     for path in card_jsons {
         let Some(Entry::Json(kind, plat, sub)) = classify(&path, &lc) else { continue };
         plan.checked[kind_index(kind)] += 1;
-        let key = (kind, plat.to_lowercase(), basename(&sub).to_lowercase());
-        let Some(cands) = upstream.get(&key) else {
-            plan.gone.push(path);
+        let cj = CardJson { path, kind, plat_lc: plat.to_lowercase(), sub };
+        let n = name_lc(&cj);
+        match upstream.get(&(kind, cj.plat_lc.clone(), n.clone())) {
+            Some(cands) => {
+                // same folder as on the card if jtbin has it there, else wherever jtbin has it
+                let (up_sub, up_bytes) = cands.iter().find(|(s, _)| s.eq_ignore_ascii_case(&cj.sub)).unwrap_or(&cands[0]);
+                if kind == Kind::Assets {
+                    used_assets.insert((cj.plat_lc.clone(), n.clone()));
+                    card_assets.insert((cj.plat_lc.clone(), n), true);
+                }
+                matched.push((cj, up_sub.clone(), *up_bytes, None));
+            }
+            None => {
+                if kind == Kind::Assets {
+                    card_assets.insert((cj.plat_lc.clone(), n), false);
+                }
+                unmatched.push(cj);
+            }
+        }
+    }
+
+    // ---- 2) renamed Assets JSONs: the one jtbin game (not matched by name) that loads the same ROM file(s)
+    let mut spare: Vec<(String, String, &Vec<u8>, Vec<String>)> = Vec::new(); // (plat, jtbin sub, bytes, roms)
+    for ((k, p, n), v) in &upstream {
+        if *k != Kind::Assets || used_assets.contains(&(p.clone(), n.clone())) {
             continue;
+        }
+        for (s, b) in v {
+            let roms = fsx::parse_json(b).map(|j| rom_signature(&j)).unwrap_or_default();
+            if !roms.is_empty() {
+                spare.push((p.clone(), s.clone(), *b, roms));
+            }
+        }
+    }
+    spare.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    let mut reasons: HashMap<usize, String> = HashMap::new(); // unmatched index -> why it stays unmatched
+    let mut wanted: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (ui, cj) in unmatched.iter().enumerate().filter(|(_, c)| c.kind == Kind::Assets) {
+        let roms = fsx::read_path(card.abs(&cj.path))
+            .ok()
+            .and_then(|b| fsx::parse_json(&b).ok())
+            .map(|j| rom_signature(&j))
+            .unwrap_or_default();
+        if roms.is_empty() {
+            reasons.insert(ui, "no jtbin JSON with this name, and no ROM file listed to match it by".to_string());
+            continue;
+        }
+        let c: Vec<usize> = (0..spare.len()).filter(|&i| spare[i].0 == cj.plat_lc && spare[i].3 == roms).collect();
+        if c.is_empty() {
+            reasons.insert(ui, format!("no jtbin game with this name or loading the same ROM ({})", roms.join(", ")));
+        } else if c.len() > 1 {
+            let names: Vec<&str> = c.iter().map(|&i| basename(&spare[i].1)).collect();
+            reasons.insert(ui, format!("renamed? {} jtbin games load the same ROM: {}", c.len(), names.join(" / ")));
+        } else {
+            wanted.push((ui, c));
+        }
+    }
+    let mut claims: HashMap<usize, usize> = HashMap::new();
+    for (_, c) in &wanted {
+        *claims.entry(c[0]).or_default() += 1;
+    }
+    // card (plat, name) -> jtbin file name, for the presets
+    let mut renames: HashMap<(String, String), String> = HashMap::new();
+    let mut taken: HashSet<usize> = HashSet::new();
+    for (ui, c) in wanted {
+        let si = c[0];
+        if claims[&si] > 1 {
+            reasons.insert(ui, format!("renamed? more than one file on the card loads the same ROM as {}", basename(&spare[si].1)));
+            continue;
+        }
+        let cj = &unmatched[ui];
+        renames.insert((cj.plat_lc.clone(), name_lc(cj)), basename(&spare[si].1).to_string());
+        taken.insert(ui);
+    }
+
+    // ---- 3) presets follow their Assets JSON: same file name, same platform
+    for (ui, cj) in unmatched.iter().enumerate() {
+        if cj.kind == Kind::Assets || reasons.contains_key(&ui) {
+            continue;
+        }
+        let key = (cj.plat_lc.clone(), name_lc(cj));
+        match (renames.get(&key), card_assets.get(&key)) {
+            (Some(up_name), _) => {
+                if upstream.contains_key(&(cj.kind, cj.plat_lc.clone(), up_name.to_lowercase())) {
+                    taken.insert(ui);
+                } else {
+                    reasons.insert(ui, format!("its game was renamed from {up_name}, but jtbin has no {} preset for it", cj.kind.label()));
+                }
+            }
+            (None, Some(true)) => {
+                reasons.insert(ui, format!("jtbin has no {} preset for this game", cj.kind.label()));
+            }
+            (None, Some(false)) => {
+                reasons.insert(ui, "its Assets JSON couldn't be matched to a jtbin game".to_string());
+            }
+            (None, None) => {
+                reasons.insert(ui, "no jtbin preset with this name, and no Assets JSON with this name on the card".to_string());
+            }
+        }
+    }
+    for (ui, cj) in unmatched.into_iter().enumerate() {
+        if !taken.contains(&ui) {
+            let why = reasons.remove(&ui).unwrap_or_else(|| "jtbin has no JSON with this name".to_string());
+            plan.gone.push(format!("{}   ({why})", cj.path));
+            continue;
+        }
+        let key = (cj.plat_lc.clone(), name_lc(&cj));
+        let up_name = renames[&key].clone();
+        let (up_sub, up_bytes) = if cj.kind == Kind::Assets {
+            let s = spare.iter().find(|s| s.0 == cj.plat_lc && basename(&s.1) == up_name).expect("rename target");
+            (s.1.clone(), s.2)
+        } else {
+            let cands = &upstream[&(cj.kind, cj.plat_lc.clone(), up_name.to_lowercase())];
+            let want = fsx::join(&dirname(&cj.sub), &up_name).to_lowercase();
+            let (s, b) = cands.iter().find(|(s, _)| s.to_lowercase() == want).unwrap_or(&cands[0]);
+            (s.clone(), *b)
         };
-        // same folder as on the card if jtbin has it there, else wherever jtbin has it
-        let (up_sub, up_bytes) = cands
-            .iter()
-            .find(|(s, _)| s.eq_ignore_ascii_case(&sub))
-            .unwrap_or(&cands[0]);
+        plan.renamed.push(format!("{}   = jtbin: {up_name}", cj.path));
+        matched.push((cj, up_sub, up_bytes, Some(up_name)));
+    }
+
+    // ---- 4) compare the matched pairs
+    for (cj, up_sub, up_bytes, renamed_from) in matched {
+        let CardJson { path, kind, sub, .. } = cj;
         let new = match fsx::parse_json(up_bytes) {
             Ok(v) => v,
             Err(_) => {
@@ -432,13 +587,14 @@ pub fn plan_core(card: &mut Fs, core: &str, bundle: &Bundle) -> CorePlan {
         if details.is_empty() {
             continue;
         }
-        let moved_from = if dirname(up_sub).to_lowercase() != dirname(&sub).to_lowercase() {
-            Some(dirname(up_sub))
+        let moved_from = if dirname(&up_sub).to_lowercase() != dirname(&sub).to_lowercase() {
+            Some(dirname(&up_sub))
         } else {
             None
         };
-        plan.json.push(JsonUpdate { kind, card_path: path, moved_from, details, bytes: (*up_bytes).clone() });
+        plan.json.push(JsonUpdate { kind, card_path: path, moved_from, renamed_from, details, bytes: up_bytes.clone() });
     }
+    plan.renamed.sort_by_key(|s| s.to_lowercase());
     plan.json.sort_by(|a, b| a.card_path.to_lowercase().cmp(&b.card_path.to_lowercase()));
     plan.core_files.sort_by(|a, b| a.card_path.to_lowercase().cmp(&b.card_path.to_lowercase()));
     plan.gone.sort_by_key(|s| s.to_lowercase());
@@ -620,9 +776,16 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
     for p in plans {
         for j in &p.json {
             let mut l = j.card_path.clone();
+            let mut notes: Vec<String> = Vec::new();
+            if let Some(name) = &j.renamed_from {
+                notes.push(format!("renamed on your card; jtbin: {name}"));
+            }
             if let Some(from) = &j.moved_from {
                 let where_ = if from.is_empty() { "the main folder".to_string() } else { format!("{from}/") };
-                l += &format!("   (jtbin keeps it in {where_}; it stays where it is on your card)");
+                notes.push(format!("jtbin keeps it in {where_}"));
+            }
+            if !notes.is_empty() {
+                l += &format!("   ({}; it keeps its name and place on your card)", notes.join("; "));
             }
             jsons.push(l);
             jsons.extend(j.details.iter().map(|d| format!("    {d}")));
@@ -633,6 +796,9 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
         lines.extend(jsons.iter().map(|i| format!("  {i}")));
         lines.push(String::new());
     }
+
+    let renamed: Vec<String> = plans.iter().flat_map(|p| p.renamed.iter().cloned()).collect();
+    section(&mut lines, "Renamed on your card, matched to jtbin by ROM (updated under your name)", &renamed);
 
     let errors: Vec<String> = plans.iter().filter_map(|p| p.error.as_ref().map(|e| format!("{}: {e}", p.core))).collect();
     section(&mut lines, "Couldn't check", &errors);
@@ -650,14 +816,28 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
     if !up_to_date.is_empty() || !gone.is_empty() || !bad.is_empty() {
         lines.push("---- Notes (nothing to do) ----".to_string());
         section(&mut lines, "Up to date", &up_to_date);
-        section(&mut lines, "JSON files on the card that jtbin doesn't have (left alone)", &gone);
+        section(&mut lines, "JSON files on the card that couldn't be matched to jtbin (left alone)", &gone);
         section(&mut lines, "jtbin JSON files that aren't valid JSON (skipped)", &bad);
     }
 
     let s = summarize(plans);
     if let Some((mode, a)) = applied {
         lines.push(format!("---- Applied: {} ----", mode.label()));
-        section(&mut lines, "Written", &a.written);
+        // label renamed files, so every file changed through a rename match is easy to spot
+        let renamed_from: HashMap<&str, &str> = plans
+            .iter()
+            .flat_map(|p| p.json.iter())
+            .filter_map(|j| j.renamed_from.as_deref().map(|n| (j.card_path.as_str(), n)))
+            .collect();
+        let written: Vec<String> = a
+            .written
+            .iter()
+            .map(|w| match renamed_from.get(w.as_str()) {
+                Some(n) => format!("{w}   (renamed on your card; jtbin: {n})"),
+                None => w.clone(),
+            })
+            .collect();
+        section(&mut lines, "Written", &written);
         section(&mut lines, "Not written", &a.failed);
         match &a.backup_dir {
             Some(d) => lines.push(format!("{} replaced file(s) backed up to {d}", a.backups)),
@@ -695,6 +875,14 @@ mod tests {
         assert!(classify("Assets/jt1942/common/1942.rom", c).is_none());
         assert!(classify("Platforms/jt1942.json", c).is_none());
         assert!(classify("Assets/jt1942/jotego.jt1942/._x.json", c).is_none());
+    }
+
+    #[test]
+    fn rom_signature_ignores_saves_and_keys() {
+        let v = fsx::parse_json(br#"{"instance":{"data_slots":[{"id":2,"filename":"tmnt2po.sav"},{"id":1,"filename":"TMNT2PO.rom"},{"id":17,"filename":"beta.bin"}]}}"#).unwrap();
+        assert_eq!(rom_signature(&v), vec!["tmnt2po.rom".to_string()]);
+        let none = fsx::parse_json(br#"{"instance":{"data_slots":[]}}"#).unwrap();
+        assert!(rom_signature(&none).is_empty());
     }
 
     #[test]

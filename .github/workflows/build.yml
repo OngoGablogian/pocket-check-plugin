@@ -1,17 +1,24 @@
 name: Build
 
 # Builds the command-line tool (Windows, macOS, Linux) and the plugin (plugin.wasm) together.
-#  - every push / pull request: runs the tests and builds everything; the files are kept as
-#    downloadable "artifacts" on the run's page (Actions tab) so you can try a build before releasing
-#  - publishing a GitHub release: also attaches everything to that release
-#    (plugin.wasm + plugin.json for pupdate / Pocket Sync, and a .zip per platform for the tool)
+#  - every push to any branch / pull request: runs the tests and builds everything. The files are
+#    kept as downloadable "artifacts" on the run's page (Actions tab), so you can try a build
+#    before releasing it. No release is made.
+#  - pushing a version tag (v0.3.0, 0.3.0, v0.3.1-beta1, v0.3.1-rc1): same build, then a GitHub
+#    release is created for that tag with plugin.wasm + plugin.json (for pupdate / Pocket Sync), a
+#    .zip of the tool per system, SHA-256 checksums, and that version's CHANGELOG.txt entry as the
+#    notes. -beta / -rc tags make a pre-release. The tag must match the version in Cargo.toml.
+#    Other tags build but make no release.
+#
+#   git tag v0.3.0
+#   git push origin v0.3.0
 
 on:
   push:
+    branches: ['**']
+    tags: ['*']
   pull_request:
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
   contents: write
@@ -26,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -42,7 +49,7 @@ jobs:
       - uses: actions/checkout@v6
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: rustup target add wasm32-wasip1
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -50,7 +57,7 @@ jobs:
             target
           key: wasm-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo build -p plugin --target wasm32-wasip1 --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: plugin
           path: |
@@ -83,7 +90,7 @@ jobs:
       - name: musl tools (static Linux build)
         if: matrix.name == 'linux-x64'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -105,31 +112,104 @@ jobs:
                                target/x86_64-apple-darwin/release/Pocket-Check ;;
           esac
           cp README.md CHANGELOG.txt LICENSE dist/Pocket-Check/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Pocket-Check-${{ matrix.name }}
           path: dist/Pocket-Check
 
   release:
-    name: Attach to release
-    if: github.event_name == 'release'
+    name: Create release
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [test, plugin, cli]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+
+      - name: Check the tag
+        id: tag
+        shell: bash
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          if [[ "$TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)(-(beta|rc)[0-9.]*)?$ ]]; then
+            VER="${BASH_REMATCH[1]}"
+            PRE="${BASH_REMATCH[2]}"
+          else
+            echo "::warning::Tag '$TAG' isn't a version like v1.2.3, v1.2.3-beta1 or v1.2.3-rc1 - no release made"
+            echo "make=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CARGO=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
+          if [ "$VER" != "$CARGO" ]; then
+            echo "::error::Tag $TAG doesn't match the version in Cargo.toml ($CARGO). Bump the version (and CHANGELOG.txt), commit, then tag that commit."
+            exit 1
+          fi
+          echo "make=true" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([ -n "$PRE" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v7
+        if: steps.tag.outputs.make == 'true'
         with:
           path: artifacts
-      - name: Zip the tool and upload everything
-        env:
-          GITHUB_TOKEN: ${{ github.TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
+
+      - name: Package
+        if: steps.tag.outputs.make == 'true'
+        shell: bash
         run: |
+          set -e
+          TAG="$GITHUB_REF_NAME"
           mkdir upload
-          cp artifacts/plugin/plugin.wasm artifacts/plugin/plugin.json upload/
-          for d in artifacts/Pocket-Check-*; do
-            name=$(basename "$d")                      # Pocket-Check-windows-x64
-            chmod +x "$d"/Pocket-Check 2>/dev/null || true
-            (cd "$d" && zip -r "$GITHUB_WORKSPACE/upload/${name/Pocket-Check-/Pocket-Check-$TAG-}.zip" .)
+          for f in plugin.wasm plugin.json; do
+            [ -f "artifacts/plugin/$f" ] || { echo "::error::$f is missing"; exit 1; }
+            cp "artifacts/plugin/$f" upload/
           done
+          for name in windows-x64 macos-universal linux-x64; do
+            d="artifacts/Pocket-Check-$name"
+            [ -d "$d" ] || { echo "::error::the $name build is missing"; exit 1; }
+            chmod +x "$d/Pocket-Check" 2>/dev/null || true
+            (cd "$d" && zip -qr "$GITHUB_WORKSPACE/upload/Pocket-Check-$TAG-$name.zip" .)
+          done
+          (cd upload && sha256sum * > SHA256SUMS.txt)
           ls -l upload
-          gh release upload "$TAG" upload/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Release notes from CHANGELOG.txt
+        if: steps.tag.outputs.make == 'true'
+        shell: bash
+        run: |
+          VER="${{ steps.tag.outputs.version }}"
+          # the "vX.Y.Z - date" entry, up to the next line that starts at the left margin
+          awk -v head="v$VER - " '
+            index($0, head) == 1 { found = 1; print; next }
+            found && /^[^ \t]/ { exit }
+            found { print }
+          ' CHANGELOG.txt > entry.txt
+          {
+            if [ -s entry.txt ]; then
+              echo '```text'; cat entry.txt; echo '```'
+            else
+              echo "No CHANGELOG.txt entry for v$VER."
+            fi
+            echo
+            echo "For pupdate / Pocket Sync, add the plugin with this repo's link. The command-line tool is in the zip for your system."
+            echo
+            echo '**SHA-256 checksums**'
+            echo '```text'; cat upload/SHA256SUMS.txt; echo '```'
+          } > notes.md
+          cat notes.md
+
+      - name: Create the release
+        if: steps.tag.outputs.make == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          PRE=""
+          [ "${{ steps.tag.outputs.prerelease }}" = "true" ] && PRE="--prerelease"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # re-run of the same tag: replace the files, keep the release
+            gh release upload "$TAG" upload/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" upload/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$TAG" --notes-file notes.md $PRE
+          fi

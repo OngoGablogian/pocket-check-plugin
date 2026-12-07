@@ -119,12 +119,47 @@ pub fn compare(old_dir: &Path, new_dir: &Path) -> Result<(String, usize), String
         }
     }
 
+    // 3) renamed: the one unmatched game in the same core / platform that loads the same ROM file(s)
+    let sig = |g: &Game| match &g.json {
+        Ok(v) => crate::jotego::rom_signature(v),
+        Err(_) => Vec::new(),
+    };
+    let rkey = |g: &Game| (g.core.to_lowercase(), g.plat.to_lowercase(), sig(g));
+    let mut old_by_rom: HashMap<_, Vec<usize>> = HashMap::new();
+    for (oi, o) in old.games.iter().enumerate() {
+        if !old_used.contains(&oi) && !sig(o).is_empty() {
+            old_by_rom.entry(rkey(o)).or_default().push(oi);
+        }
+    }
+    let mut new_by_rom: HashMap<_, Vec<usize>> = HashMap::new();
+    for (ni, g) in new.games.iter().enumerate() {
+        if !new_used.contains(&ni) && !sig(g).is_empty() {
+            new_by_rom.entry(rkey(g)).or_default().push(ni);
+        }
+    }
+    let mut renamed_pairs: HashSet<(usize, usize)> = HashSet::new();
+    for (k, news) in &new_by_rom {
+        if let (Some(olds), 1) = (old_by_rom.get(k), news.len()) {
+            if olds.len() == 1 {
+                pairs.push((olds[0], news[0]));
+                renamed_pairs.insert((olds[0], news[0]));
+                old_used.insert(olds[0]);
+                new_used.insert(news[0]);
+            }
+        }
+    }
+
     let name = |g: &Game| format!("{}: {}", g.core, g.sub);
     let mut moved = Vec::new();
+    let mut renamed = Vec::new();
     let mut updated: Vec<(String, Vec<String>)> = Vec::new();
     for (oi, ni) in &pairs {
         let (o, n) = (&old.games[*oi], &new.games[*ni]);
-        let was_moved = !o.sub.eq_ignore_ascii_case(&n.sub);
+        let was_renamed = renamed_pairs.contains(&(*oi, *ni));
+        let was_moved = !was_renamed && !o.sub.eq_ignore_ascii_case(&n.sub);
+        if was_renamed {
+            renamed.push(format!("{}: {}  ->  {}   (same ROM: {})", n.core, o.sub, n.sub, sig(n).join(", ")));
+        }
         if was_moved {
             moved.push(format!("{}: {}   {} -> {}", n.core, basename(&n.sub), place(&o.sub), place(&n.sub)));
         }
@@ -138,6 +173,9 @@ pub fn compare(old_dir: &Path, new_dir: &Path) -> Result<(String, usize), String
             let mut title = name(n);
             if was_moved {
                 title += "   (also moved)";
+            }
+            if was_renamed {
+                title += &format!("   (renamed from {})", basename(&o.sub));
             }
             updated.push((title, details));
         }
@@ -202,6 +240,7 @@ pub fn compare(old_dir: &Path, new_dir: &Path) -> Result<(String, usize), String
     sec("Games added", added.clone());
     sec("Games removed", removed.clone());
     sec("Games moved", moved.clone());
+    sec("Games renamed (matched by ROM)", renamed.clone());
     updated.sort_by_key(|(t, _)| t.to_lowercase());
     let n_updated = updated.len();
     sec(
@@ -219,17 +258,18 @@ pub fn compare(old_dir: &Path, new_dir: &Path) -> Result<(String, usize), String
     );
     sec("Core versions changed (core.json)", versions);
 
-    let changes = added_cores.len() + removed_cores.len() + added.len() + removed.len() + moved.len() + n_updated;
+    let changes = added_cores.len() + removed_cores.len() + added.len() + removed.len() + moved.len() + renamed.len() + n_updated;
     lines.push(if changes == 0 {
         "No differences in the Assets instance JSONs.".to_string()
     } else {
         format!(
-            "{} core(s) added, {} removed; {} game(s) added, {} removed, {} moved, {} updated.",
+            "{} core(s) added, {} removed; {} game(s) added, {} removed, {} moved, {} renamed, {} updated.",
             added_cores.len(),
             removed_cores.len(),
             added.len(),
             removed.len(),
             moved.len(),
+            renamed.len(),
             n_updated
         )
     });

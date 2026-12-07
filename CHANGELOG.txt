@@ -16,6 +16,12 @@ v0.3.0 - 2026-12-07
         compared with jtbin's; games in jtbin that aren't on the card are ignored
       - JSONs are matched by file name inside the core's folder, so games moved out of
         _alternatives are still found and are updated where they are on the card
+      - renamed game JSONs (e.g. renamed to the MAME name) are matched to the jtbin game
+        that loads the same ROM file(s); their Input / Interact presets follow them by
+        file name; updates keep your file name; every rename match is listed in the
+        report (own section, and labelled under JSON updates and Written). Unclear
+        cases are left alone, with the reason in the report
+      - JSON files that can't be matched are listed with the reason
       - only content changes count (not formatting); the report shows what changed
       - two ways to update: JSON files only, or JSON files and cores (/Cores/jotego.*);
         .json files in the core folder (video.json etc.) also only count as changed when
@@ -33,8 +39,13 @@ v0.3.0 - 2026-12-07
         Backups\ in the plugin's folder on the SD card
   - New: compare two jtbin folders (tool only): --compare-jtbin OLD NEW reports cores
     added / removed, games added / removed / moved (e.g. out of _alternatives) /
-    updated (with what changed), and core.json version changes, in
+    renamed (same ROM, new file name) / updated (with what changed), and core.json
+    version changes, in
     Pocket-Check-jtbin-Compare.txt
+  - Releases are made by pushing a version tag (v0.3.0; -beta / -rc tags make a
+    pre-release); every push still builds everything. The tag must match Cargo.toml's
+    version. The release notes are the version's CHANGELOG.txt entry plus SHA-256
+    checksums
   - The tool's double-click mode is now a menu: check a card, check / update the Jotego
     cores, or compare two jtbin folders
   - One codebase: the command-line tool and the plugin now share the same checks
