@@ -180,21 +180,9 @@ pub fn compare(old_dir: &Path, new_dir: &Path) -> Result<(String, usize), String
             updated.push((title, details));
         }
     }
-    let in_core = |set: &BTreeSet<&String>, g: &Game| set.contains(&g.core.to_lowercase());
-    let added: Vec<String> = new
-        .games
-        .iter()
-        .enumerate()
-        .filter(|(i, g)| !new_used.contains(i) && !in_core(&added_cores, g))
-        .map(|(_, g)| name(g))
-        .collect();
-    let removed: Vec<String> = old
-        .games
-        .iter()
-        .enumerate()
-        .filter(|(i, g)| !old_used.contains(i) && !in_core(&removed_cores, g))
-        .map(|(_, g)| name(g))
-        .collect();
+    // every added / removed game is listed, including those of added / removed cores
+    let added: Vec<String> = new.games.iter().enumerate().filter(|(i, _)| !new_used.contains(i)).map(|(_, g)| name(g)).collect();
+    let removed: Vec<String> = old.games.iter().enumerate().filter(|(i, _)| !old_used.contains(i)).map(|(_, g)| name(g)).collect();
     let versions: Vec<String> = new
         .cores
         .iter()
@@ -273,8 +261,5 @@ pub fn compare(old_dir: &Path, new_dir: &Path) -> Result<(String, usize), String
             n_updated
         )
     });
-    if !added_cores.is_empty() || !removed_cores.is_empty() {
-        lines.push("(Games of added / removed cores are counted with the core, not listed one by one.)".to_string());
-    }
     Ok((lines.join("\n"), changes))
 }

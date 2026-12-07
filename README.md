@@ -219,7 +219,7 @@ Pocket-Check --compare-jtbin D:\jtbin-old D:\jtbin-new
 It compares the Pocket Assets instance JSONs and writes `Pocket-Check-jtbin-Compare.txt` (or `--out`) with:
 
 - **Cores added / removed** (with how many games they have)
-- **Games added / removed**
+- **Games added / removed**, including the games of added / removed cores
 - **Games moved**, e.g. from `_alternatives/` to the main folder
 - **Games renamed**: a game whose JSON file name changed, matched by the ROM file(s) it loads
 - **Games updated**, with what changed in each JSON

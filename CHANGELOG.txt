@@ -44,7 +44,7 @@ v0.3.0 - 2026-12-07
   - New: compare two jtbin folders (tool only): --compare-jtbin OLD NEW reports cores
     added / removed, games added / removed / moved (e.g. out of _alternatives) /
     renamed (same ROM, new file name) / updated (with what changed), and core.json
-    version changes, in
+    version changes (the games of added / removed cores are listed too), in
     Pocket-Check-jtbin-Compare.txt
   - Releases are made by pushing a version tag (v0.3.0; -beta / -rc tags make a
     pre-release); every push still builds everything. The tag must match Cargo.toml's
