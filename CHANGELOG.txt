@@ -32,7 +32,9 @@ v0.3.0 - 2026-12-07
         their content differs, so files re-saved by other updaters aren't flagged
       - video.json keeps the display modes (Pocket screen filters) on the card that
         jtbin's file doesn't have, added by hand or by Pupdate; a difference that's only
-        extra display modes isn't counted as an update
+        extra display modes isn't counted as an update. Optional: --replace-display-modes
+        (tool), menu option 3 (tool) or "use jtbin's display modes" (plugin) use jtbin's
+        video.json as it is
       - every replaced file is backed up first; /Platforms is never touched; nothing
         is deleted; card JSONs that jtbin doesn't have are only reported
       - tool: --jotego, --jotego-update json|cores, --core, --jotego-source (URL via

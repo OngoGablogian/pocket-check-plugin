@@ -343,7 +343,9 @@ fn kind_index(k: Kind) -> usize {
 }
 
 /// Compare one core on the card (`core` = its folder name in /Cores) with the latest files.
-pub fn plan_core(card: &mut Fs, core: &str, bundle: &Bundle) -> CorePlan {
+/// `keep_modes`: keep display modes in the card's video.json that jtbin's doesn't have (and don't
+/// count extra display modes alone as an update); false = jtbin's video.json is used as it is.
+pub fn plan_core(card: &mut Fs, core: &str, bundle: &Bundle, keep_modes: bool) -> CorePlan {
     let lc = core.to_lowercase();
     let mut plan = CorePlan { core: core.to_string(), ..Default::default() };
 
@@ -402,7 +404,7 @@ pub fn plan_core(card: &mut Fs, core: &str, bundle: &Bundle) -> CorePlan {
                     continue;
                 };
                 // video.json: keep display modes added to the card (by hand or by Pupdate)
-                let kept = if sub.eq_ignore_ascii_case("video.json") { keep_display_modes(&card_v, &mut new_v) } else { 0 };
+                let kept = if keep_modes && sub.eq_ignore_ascii_case("video.json") { keep_display_modes(&card_v, &mut new_v) } else { 0 };
                 if card_v == new_v {
                     continue;
                 }

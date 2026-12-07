@@ -150,9 +150,10 @@ adding everything else. Only `Cores/jotego.*` cores are looked at, and only one 
 - **Leftover core files**: files in your `Cores/jotego.<core>/` folder that jtbin's core no longer has (for example
   `updaters.json` left over from a beta build) are listed in the report notes so you can delete them by hand. The
   updater never deletes them itself.
-- **Display modes kept**: display modes (the Pocket's screen filters) in your `video.json` that jtbin's doesn't have,
-  added by hand or by Pupdate, are kept when the core is updated, and extra display modes alone don't count as an
-  update.
+- **Display modes kept (optional)**: by default, display modes (the Pocket's screen filters) in your `video.json`
+  that jtbin's doesn't have, added by hand or by Pupdate, are kept when the core is updated, and extra display modes
+  alone don't count as an update. To use jtbin's `video.json` exactly as it is instead, choose **Update JSON files and
+  cores (use jtbin's display modes)** in the plugin, option **3** in the tool's menu, or `--replace-display-modes`.
 - **Two ways to update**: *JSON files only*, or *JSON files and cores*. Checking alone never changes anything.
 - **Safe**: every file that gets replaced is backed up first, keeping its path. `/Platforms` (names and images) is
   never touched, nothing is ever deleted, and JSONs on your card that jtbin doesn't have are only listed in the report.
@@ -174,11 +175,13 @@ Pocket-Check E:\ --jotego --jotego-source D:\jtbin   use a local jtbin copy inst
 | `--core NAME` | Only these cores (`jt1942`, `jotego.jt1942`, globs ok; repeatable) |
 | `--jotego-source SRC` | A URL (default: jtbin's `pocket/zips` on GitHub, downloaded with `curl`, which comes with Windows 10/11, macOS and Linux) or a local folder: a jtbin checkout, its `pocket/zips` or `pocket/raw` folder, or a folder of `jotego.*.zip` files |
 | `--backup-dir PATH` | Where replaced files are backed up (default `Pocket-Check-Backups\<date_time>` next to the program) |
+| `--replace-display-modes` | Use jtbin's `video.json` as it is when updating cores, instead of keeping your extra display modes |
 
 The report is written to `Pocket-Check-Jotego-Report.txt` (or `--out`).
 
 Plugin: choose **Check / update Jotego cores**. It downloads and checks, shows the report, and if there are updates
-asks **Update JSON files only**, **Update JSON files and cores** or **Don't change anything**. Backups go in the
+asks **Update JSON files only**, **Update JSON files and cores (keep my extra display modes)**, **Update JSON files
+and cores (use jtbin's display modes)** or **Don't change anything**. Backups go in the
 plugin's folder on the SD card, under `Backups\`.
 
 ### Undoing an update

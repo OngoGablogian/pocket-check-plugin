@@ -67,6 +67,10 @@ Jotego core updates (only the jotego.* cores and game JSONs already on the card;
                         jotego.*.zip files)
   --backup-dir PATH     where replaced files are backed up (default:
                         Pocket-Check-Backups/<date_time> next to this program)
+  --replace-display-modes
+                        use jtbin's video.json as it is when updating cores. By
+                        default, display modes (screen filters) on the card that
+                        jtbin's video.json doesn't have are kept
 
 jtbin compare:
   --compare-jtbin OLD NEW
@@ -74,7 +78,7 @@ jtbin compare:
                         and report added / removed / moved / updated games and cores
 ";
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Args {
     sd_root: Option<String>,
     platforms: Vec<String>,
@@ -94,6 +98,7 @@ struct Args {
     cores: Vec<String>,
     jotego_source: Option<String>,
     backup_dir: Option<String>,
+    replace_display_modes: bool,
     compare: Option<(String, String)>,
 }
 
@@ -172,6 +177,7 @@ fn parse_args(raw: &[String]) -> Parsed {
                 a.compare = Some((old, v.next().unwrap_or_default()));
             }
             "--jotego" => a.jotego = true,
+            "--replace-display-modes" => a.replace_display_modes = true,
             "--crc" => a.crc = true,
             "--no-ignore" => a.no_ignore = true,
             "--include-analogizer" => a.include_analogizer = true,
@@ -384,7 +390,7 @@ fn plan_all(root: &Path, a: &Args, source: &str) -> Vec<jotego::CorePlan> {
     for core in cores {
         println!("Checking {core} ...");
         let plan = match fetch_bundle(source, &core) {
-            Ok(b) => jotego::plan_core(&mut card, &core, &b),
+            Ok(b) => jotego::plan_core(&mut card, &core, &b, !a.replace_display_modes),
             Err(e) => jotego::CorePlan::failed(&core, e),
         };
         plans.push(plan);
@@ -418,26 +424,29 @@ fn run_jotego(a: &Args, ask: bool) -> ExitCode {
         shown = true;
         println!("Update now?");
         println!("  1) JSON files only");
-        println!("  2) JSON files and cores");
+        println!("  2) JSON files and cores (keeps your extra display modes)");
+        println!("  3) JSON files and cores, using jtbin's display modes");
         println!("  Enter) Don't change anything");
-        mode = match prompt("Choose: ").as_str() {
+        let choice = prompt("Choose: ");
+        mode = match choice.as_str() {
             "1" => Some(jotego::Mode::Json),
-            "2" => Some(jotego::Mode::JsonAndCores),
+            "2" | "3" => Some(jotego::Mode::JsonAndCores),
             _ => None,
         };
+        if choice == "3" && !a.replace_display_modes {
+            // check again without keeping display modes, so video.json files that only differ
+            // in display modes are included too
+            let mut a2 = a.clone();
+            a2.replace_display_modes = true;
+            println!();
+            return run_jotego_apply(&a2, &root, &label, &source, plan_all(&root, &a2, &source), mode.unwrap());
+        }
         println!();
     }
 
-    let text = match mode {
+    match mode {
         Some(m) if s.json_updates > 0 || (m == jotego::Mode::JsonAndCores && s.core_updates > 0) => {
-            let bdir = backup_dir(a);
-            let applied = jotego::apply(&root, &plans, m, &bdir);
-            let t = jotego::report(&plans, &source, &label, Some((m, &applied)));
-            if !applied.failed.is_empty() {
-                finish_report(&t, a, jotego::REPORT_NAME);
-                return ExitCode::from(1);
-            }
-            t
+            run_jotego_apply(a, &root, &label, &source, plans, m)
         }
         _ => {
             let t = jotego::report(&plans, &source, &label, None);
@@ -445,11 +454,18 @@ fn run_jotego(a: &Args, ask: bool) -> ExitCode {
             if shown {
                 println!("Nothing was changed.");
             }
-            return if s.errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS };
+            if s.errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
         }
-    };
-    finish_report(&text, a, jotego::REPORT_NAME);
-    if s.errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    }
+}
+
+/// Write the planned updates (with backups) and report.
+fn run_jotego_apply(a: &Args, root: &Path, label: &str, source: &str, plans: Vec<jotego::CorePlan>, m: jotego::Mode) -> ExitCode {
+    let s = jotego::summarize(&plans);
+    let applied = jotego::apply(root, &plans, m, &backup_dir(a));
+    let t = jotego::report(&plans, source, label, Some((m, &applied)));
+    finish_report(&t, a, jotego::REPORT_NAME);
+    if !applied.failed.is_empty() || s.errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
 // ------------------------------------------------------------------ jtbin compare

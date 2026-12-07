@@ -30,7 +30,8 @@ const M_WHOLE: &str = "Scan the whole card";
 const M_ONE: &str = "Scan one platform...";
 const M_JOTEGO: &str = "Check / update Jotego cores";
 const J_JSON: &str = "Update JSON files only";
-const J_ALL: &str = "Update JSON files and cores";
+const J_ALL: &str = "Update JSON files and cores (keep my extra display modes)";
+const J_ALL_JT: &str = "Update JSON files and cores (use jtbin's display modes)";
 const J_NONE: &str = "Don't change anything";
 const M_EXIT: &str = "Exit";
 const O_DEFAULT: &str = "Default (skip .sav and Analogizer files)";
@@ -131,13 +132,14 @@ pub fn handle_response(input: HostMessage) -> FnResult<PluginMessage> {
                 return Ok(options_menu(filter));
             }
             if name == "jotego" {
-                let mode = match value.as_str() {
-                    J_JSON => Some(jotego::Mode::Json),
-                    J_ALL => Some(jotego::Mode::JsonAndCores),
-                    _ => None,
+                let (mode, keep_modes) = match value.as_str() {
+                    J_JSON => (Some(jotego::Mode::Json), true),
+                    J_ALL => (Some(jotego::Mode::JsonAndCores), true),
+                    J_ALL_JT => (Some(jotego::Mode::JsonAndCores), false),
+                    _ => (None, true),
                 };
                 match mode {
-                    Some(m) => jotego_apply(m),
+                    Some(m) => jotego_apply(m, keep_modes),
                     None => say("Nothing was changed."),
                 }
                 return Ok(PluginMessage::Exit);
@@ -338,7 +340,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Download each Jotego core on the card from jtbin and compare.
-fn jotego_plans() -> Vec<jotego::CorePlan> {
+fn jotego_plans(keep_modes: bool) -> Vec<jotego::CorePlan> {
     let mut card = fsx::Fs::new(SD_ROOT);
     let cores = jotego::installed_cores(&mut card, &[]);
     if cores.is_empty() {
@@ -348,7 +350,7 @@ fn jotego_plans() -> Vec<jotego::CorePlan> {
     for core in cores {
         say(&format!("Checking {core} ..."));
         let plan = match download(&jotego::zip_url(jotego::DEFAULT_SOURCE, &core)).and_then(|b| jotego::bundle_from_zip(&b)) {
-            Ok(b) => jotego::plan_core(&mut card, &core, &b),
+            Ok(b) => jotego::plan_core(&mut card, &core, &b, keep_modes),
             Err(e) => jotego::CorePlan::failed(&core, e),
         };
         plans.push(plan);
@@ -378,7 +380,7 @@ fn show_jotego_report(text: &str) {
 }
 
 fn jotego_check() -> PluginMessage {
-    let plans = jotego_plans();
+    let plans = jotego_plans(true);
     show_jotego_report(&jotego::report(&plans, jotego::DEFAULT_SOURCE, "Pocket SD card", None));
     let s = jotego::summarize(&plans);
     if s.json_updates == 0 && s.core_updates == 0 {
@@ -389,6 +391,7 @@ fn jotego_check() -> PluginMessage {
         choices.push(J_JSON.to_string());
     }
     choices.push(J_ALL.to_string());
+    choices.push(J_ALL_JT.to_string());
     choices.push(J_NONE.to_string());
     PluginMessage::Choice {
         name: "jotego".to_string(),
@@ -401,9 +404,14 @@ fn jotego_check() -> PluginMessage {
 }
 
 /// Re-checks (so nothing is kept between calls) and writes the updates.
-fn jotego_apply(mode: jotego::Mode) {
-    say(&format!("Updating ({}) ...", mode.label()));
-    let plans = jotego_plans();
+/// `keep_modes` false = use jtbin's video.json as it is (extra display modes on the card are dropped).
+fn jotego_apply(mode: jotego::Mode, keep_modes: bool) {
+    say(&format!(
+        "Updating ({}{}) ...",
+        mode.label(),
+        if keep_modes { "" } else { ", using jtbin's display modes" }
+    ));
+    let plans = jotego_plans(keep_modes);
     ensure_plugin_dir();
     let backup = Path::new(PLUGIN_DIR).join("Backups").join(jotego::stamp());
     let applied = jotego::apply(Path::new(SD_ROOT), &plans, mode, &backup);
