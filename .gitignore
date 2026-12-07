@@ -22,3 +22,6 @@ target
 
 fake_pocket/file.html
 .DS_Store
+
+# build.ps1 / build.sh output
+dist/

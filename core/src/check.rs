@@ -1,12 +1,14 @@
-//! The checks - a port of Pocket-Check.py v0.6.1.
+//! The checks (originally ported from Pocket-Check.py v0.6.1).
 //!
-//! Scans Cores, Assets, Platforms and Presets on the SD card (the `pocket/` folder
-//! inside the plugin sandbox) and cross-checks them.
+//! Scans Cores, Assets, Platforms and Presets on the SD card and cross-checks them.
+//! `run()` is the single entry point used by both the command-line tool and the plugin.
 
 use crate::fsx::*;
 use crate::ignore::IgnoreList;
+use crate::manifest::Manifest;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 const CORE_FILES: [&str; 7] = [
     "core.json", "data.json", "video.json", "input.json", "interact.json", "audio.json", "variants.json",
@@ -15,7 +17,6 @@ const ANALOGIZER_FILES: [&str; 3] = ["crtcfg.bin", "analogizer.bin", "analogizer
 const ANALOGIZER_PLATFORMS: [&str; 1] = ["analogizer"];
 const ALWAYS_SKIP_FILES: [&str; 4] = ["jtpatreon.bin", "jtpatreon.json", "coinopkey.bin", "coinopkey.json"];
 const ALWAYS_SKIP_PLATFORMS: [&str; 2] = ["jtpatreon", "coinopkey"];
-const ROM_EXTS: [&str; 1] = [".rom"];
 
 /// Builds a `&[&str]` from a mix of String / &str expressions.
 macro_rules! ps {
@@ -24,20 +25,48 @@ macro_rules! ps {
     };
 }
 
-#[derive(Clone, Default)]
+/// Scan options. Every command-line flag that changes the scan lives here.
+#[derive(Clone)]
 pub struct Opts {
+    /// how the card is named on the report's "Scanned ..." line
+    pub root_label: String,
+    /// --include-sav
     pub include_sav: bool,
+    /// --include-analogizer
     pub include_analogizer: bool,
-    /// platform id globs; empty = everything
+    /// -p / --platform: platform id globs; empty = everything
     pub platforms: Vec<String>,
+    /// --rom-ext: extensions treated as ROMs for the orphan check (lower case, with the dot)
+    pub rom_exts: Vec<String>,
+    /// --no-orphans
+    pub no_orphans: bool,
+    /// --no-cores: skip the Cores / Platforms / Presets checks
+    pub no_cores: bool,
+    /// --crc: compute CRC32 for manifest entries that have one
+    pub crc: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            root_label: "Pocket SD card".to_string(),
+            include_sav: false,
+            include_analogizer: false,
+            platforms: Vec::new(),
+            rom_exts: vec![".rom".to_string()],
+            no_orphans: false,
+            no_cores: false,
+            crc: false,
+        }
+    }
 }
 
 pub struct Inputs {
     pub ignore_entries: Vec<String>,
     pub ignore_src: Option<String>,
     pub created_note: Option<String>,
-    /// expected size per ROM filename (lowercase), from the optional manifest
-    pub manifest: HashMap<String, u64>,
+    /// expected size / CRC32 per ROM filename (lowercase), from the optional manifest
+    pub manifest: Manifest,
 }
 
 pub struct Output {
@@ -76,9 +105,14 @@ fn has(files: &[String], name: &str) -> bool {
 fn repr(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => "None".to_string(),
-        Some(Value::String(s)) => format!("'{s}'"),
+        Some(Value::String(s)) => py_str(s),
         Some(o) => o.to_string(),
     }
+}
+
+/// A string the way Python's repr() shows it ('text', with \ doubled).
+fn py_str(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 fn truthy(v: Option<&Value>) -> bool {
@@ -168,7 +202,8 @@ struct Scan {
     skip_plats: HashSet<String>,
     ignore_sav: bool,
     filt: Vec<String>,
-    manifest: HashMap<String, u64>,
+    manifest: Manifest,
+    crc: bool,
 }
 
 impl Scan {
@@ -190,7 +225,7 @@ impl Scan {
     fn is_ignored(&mut self, paths: &[&str]) -> bool {
         for p in paths {
             if !p.is_empty() && self.ign.path(p) {
-                let sec = if is_dir(p) { "Ignored folders" } else { "Ignored files" };
+                let sec = if self.fs.is_dir(p) { "Ignored folders" } else { "Ignored files" };
                 self.ignored.entry(sec.to_string()).or_default().insert(p.to_string());
                 return true;
             }
@@ -213,13 +248,13 @@ impl Scan {
     // ---------------------------------------------------------------- CORES
     fn scan_cores(&mut self) -> BTreeMap<String, CoreInfo> {
         let mut cores = BTreeMap::new();
-        if !is_dir("Cores") {
+        if !self.fs.is_dir("Cores") {
             self.add("Core folder problems", "No /Cores folder found".to_string(), &[]);
             return cores;
         }
         for name in self.fs.listdir("Cores") {
             let tag = format!("Cores/{name}");
-            if !is_dir(&tag) {
+            if !self.fs.is_dir(&tag) {
                 continue;
             }
             let files = self.fs.listdir(&tag);
@@ -227,7 +262,7 @@ impl Scan {
 
             let mut cj = Value::Null;
             if has(&files, "core.json") {
-                match read_json(&format!("{tag}/core.json")) {
+                match self.fs.read_json(&format!("{tag}/core.json")) {
                     Ok(v) => cj = v,
                     Err(e) => {
                         if !skip {
@@ -261,7 +296,7 @@ impl Scan {
                 if !has(&files, req) {
                     self.add("Core folder problems", format!("{tag}: missing {req}"), ps![format!("{tag}/{req}")]);
                 } else if req != "core.json" {
-                    if let Err(e) = read_json(&format!("{tag}/{req}")) {
+                    if let Err(e) = self.fs.read_json(&format!("{tag}/{req}")) {
                         self.add("Core folder problems", format!("{tag}/{req}: {e}"), ps![format!("{tag}/{req}")]);
                     }
                 }
@@ -311,7 +346,7 @@ impl Scan {
 
     fn check_data_slots(&mut self, name: &str, pids: &[String]) {
         let tag = format!("Cores/{name}/data.json");
-        let dj = match read_json(&tag) {
+        let dj = match self.fs.read_json(&tag) {
             Ok(v) if v.is_object() => v,
             _ => return,
         };
@@ -374,7 +409,7 @@ impl Scan {
                 Some(f) => {
                     if case {
                         self.add("Case mismatches", format!("{path} differs in letter case on card"), ps![path]);
-                    } else if file_size(&f) == 0 {
+                    } else if self.fs.file_size(&f) == 0 {
                         self.add("Empty ROMs", path.clone(), ps![path]);
                     }
                 }
@@ -394,7 +429,7 @@ impl Scan {
             .values()
             .filter_map(|c| c.platform_ids.first().cloned())
             .collect();
-        if !is_dir("Platforms") {
+        if !self.fs.is_dir("Platforms") {
             if !used.is_empty() {
                 self.note("Notes", "No /Platforms folder - cores will show no platform info".to_string(), &[]);
             }
@@ -404,7 +439,7 @@ impl Scan {
             .fs
             .listdir("Platforms")
             .into_iter()
-            .filter(|f| ends_ci(f, ".json") && is_file(&format!("Platforms/{f}")))
+            .filter(|f| ends_ci(f, ".json") && self.fs.is_file(&format!("Platforms/{f}")))
             .map(|f| strip_chars(&f, 5))
             .collect();
         let imgs: BTreeSet<String> = self
@@ -427,7 +462,7 @@ impl Scan {
                 );
             }
             if jsons.contains(pid) {
-                match read_json(&pj) {
+                match self.fs.read_json(&pj) {
                     Err(e) => self.add("Platform problems", format!("{pj}: {e}"), ps![pj]),
                     Ok(data) => match data.get("platform") {
                         Some(p) if p.is_object() => {
@@ -511,7 +546,7 @@ impl Scan {
     // -------------------------------------------------------------- PRESETS
     /// Presets/<Core>/<Interact|Input>/<path under Assets of the instance json>
     fn check_presets(&mut self, cores: &BTreeMap<String, CoreInfo>, inst_rel: &BTreeSet<String>) {
-        if !is_dir("Presets") {
+        if !self.fs.is_dir("Presets") {
             self.note("Notes", "No /Presets folder".to_string(), &[]);
             return;
         }
@@ -521,7 +556,7 @@ impl Scan {
 
         for core in self.fs.listdir("Presets") {
             let cdir = format!("Presets/{core}");
-            if !is_dir(&cdir) || self.ign.core(&core) {
+            if !self.fs.is_dir(&cdir) || self.ign.core(&core) {
                 continue;
             }
             if !installed.contains(&core.to_lowercase()) {
@@ -529,7 +564,7 @@ impl Scan {
             }
             for kind in self.fs.listdir(&cdir) {
                 let kdir = format!("{cdir}/{kind}");
-                if !is_dir(&kdir) {
+                if !self.fs.is_dir(&kdir) {
                     continue;
                 }
                 let key = kinds.iter().find(|(k, _)| *k == kind).map(|(_, v)| *v);
@@ -545,7 +580,7 @@ impl Scan {
                         if !self.matches(&first) || self.skip_plat(&first) {
                             continue;
                         }
-                        match read_json(&full) {
+                        match self.fs.read_json(&full) {
                             Err(e) => {
                                 self.add("Bad preset JSON", format!("{full}: {e}"), ps![full]);
                                 continue;
@@ -626,7 +661,7 @@ impl Scan {
         if raw_dp.contains('\\') {
             self.add(
                 "Bad instance JSON",
-                format!("{rel_json}: data_path uses backslashes ('{raw_dp}'); forward slashes only"),
+                format!("{rel_json}: data_path uses backslashes ({}); forward slashes only", py_str(raw_dp)),
                 ps![rel_json],
             );
         }
@@ -740,13 +775,33 @@ impl Scan {
                     .push((basename(&t).to_string(), basename(&found).to_string()));
             }
 
-            let size = file_size(&found);
+            let size = self.fs.file_size(&found);
             if size == 0 {
                 self.add("Empty ROMs", found.clone(), ps![found]);
             }
-            if let Some(exp) = self.manifest.get(&basename(&fname).to_lowercase()).copied() {
-                if size != exp {
-                    self.add("Size/CRC mismatches", format!("{found}: size {size} != expected {exp}"), ps![found]);
+            if let Some(exp) = self.manifest.get(&basename(&fname).to_lowercase()).cloned() {
+                match (exp.size, &exp.crc32) {
+                    (Some(want), _) if size != want => {
+                        self.add("Size/CRC mismatches", format!("{found}: size {size} != expected {want}"), ps![found]);
+                    }
+                    (_, Some(want)) if self.crc => {
+                        let want_up = want.to_uppercase();
+                        let padded = format!("{want_up:0>8}");
+                        match self.fs.crc32(&found) {
+                            Ok(c) => {
+                                let got = crate::crc32::hex(c);
+                                if got != padded {
+                                    self.add(
+                                        "Size/CRC mismatches",
+                                        format!("{found}: CRC32 {got} != expected {want_up}"),
+                                        ps![found],
+                                    );
+                                }
+                            }
+                            Err(e) => self.add("Size/CRC mismatches", format!("{found}: can't read for CRC32: {e}"), ps![found]),
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -773,9 +828,12 @@ impl Scan {
 }
 
 // ------------------------------------------------------------------- run
-pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
-    if !is_dir("Assets") {
-        return Err("No 'Assets' folder found - is the Pocket SD card root available to the plugin?".to_string());
+/// Scan the card at `root` (the folder that holds Assets, Cores, ...).
+/// `progress` gets short status lines while the scan runs (the plugin shows them in the log).
+pub fn run(root: &Path, opts: &Opts, inputs: Inputs, progress: &dyn Fn(&str)) -> Result<Output, String> {
+    let fs = Fs::new(root);
+    if !fs.is_dir("Assets") {
+        return Err(format!("No 'Assets' folder in {} - is this the Pocket SD root?", opts.root_label));
     }
 
     let mut skip_files: HashSet<String> = ALWAYS_SKIP_FILES.iter().map(|s| s.to_string()).collect();
@@ -786,9 +844,16 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
     }
     let filt: Vec<String> = opts.platforms.iter().map(|p| p.to_lowercase()).collect();
     let n_entries = inputs.ignore_entries.len();
+    // .sav never counts as a ROM unless .sav files are being checked
+    let rom_exts: Vec<String> = opts
+        .rom_exts
+        .iter()
+        .map(|e| e.trim().to_lowercase())
+        .filter(|e| !e.is_empty() && !(!opts.include_sav && e == ".sav"))
+        .collect();
 
     let mut sc = Scan {
-        fs: Fs::new(),
+        fs,
         ign: IgnoreList::new(inputs.ignore_entries),
         items: Cats::default(),
         notes: Cats::default(),
@@ -798,6 +863,7 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
         ignore_sav: !opts.include_sav,
         filt: filt.clone(),
         manifest: inputs.manifest,
+        crc: opts.crc,
     };
     if let Some(n) = &inputs.created_note {
         sc.notes.push("Notes", n.clone());
@@ -810,31 +876,35 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
     let mut inst_rel: BTreeSet<String> = BTreeSet::new();
     let mut referenced: HashSet<String> = HashSet::new();
 
-    crate::say("Checking Cores, Platforms...");
-    let cores = sc.scan_cores();
-    sc.check_platforms(&cores);
-    let used_by_kept: HashSet<String> = cores
-        .values()
-        .filter(|c| !c.ignored)
-        .flat_map(|c| c.platform_ids.iter().map(|p| p.to_lowercase()))
-        .collect();
-    let ignored_platforms: HashSet<String> = cores
-        .values()
-        .filter(|c| c.ignored)
-        .flat_map(|c| c.platform_ids.iter().map(|p| p.to_lowercase()))
-        .filter(|p| !used_by_kept.contains(p))
-        .collect();
+    let mut cores: BTreeMap<String, CoreInfo> = BTreeMap::new();
+    let mut ignored_platforms: HashSet<String> = HashSet::new();
+    if !opts.no_cores {
+        progress("Checking Cores, Platforms...");
+        cores = sc.scan_cores();
+        sc.check_platforms(&cores);
+        let used_by_kept: HashSet<String> = cores
+            .values()
+            .filter(|c| !c.ignored)
+            .flat_map(|c| c.platform_ids.iter().map(|p| p.to_lowercase()))
+            .collect();
+        ignored_platforms = cores
+            .values()
+            .filter(|c| c.ignored)
+            .flat_map(|c| c.platform_ids.iter().map(|p| p.to_lowercase()))
+            .filter(|p| !used_by_kept.contains(p))
+            .collect();
+    }
 
     for plat in sc.fs.listdir("Assets") {
         let pdir = format!("Assets/{plat}");
-        if !is_dir(&pdir)
+        if !sc.fs.is_dir(&pdir)
             || !sc.matches(&plat)
             || ignored_platforms.contains(&plat.to_lowercase())
             || sc.skip_plat(&plat)
         {
             continue;
         }
-        crate::say(&format!("Checking {pdir} ..."));
+        progress(&format!("Checking {pdir} ..."));
         let walked = sc.fs.walk(&pdir, &|n| sc.ign.core(n));
         for (dirpath, files) in walked {
             for fnm in files {
@@ -843,7 +913,7 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
                 }
                 n_json += 1;
                 let jp = join(&dirpath, &fnm);
-                match read_json(&jp) {
+                match sc.fs.read_json(&jp) {
                     Err(e) => sc.add("Bad instance JSON", format!("{jp}: {e}"), ps![jp]),
                     Ok(data) => {
                         if sc.check_instance(&jp, &plat, &data, &mut referenced) {
@@ -879,20 +949,24 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
         }
     }
 
-    crate::say("Checking Presets...");
-    sc.check_presets(&cores, &inst_rel);
+    if !opts.no_cores {
+        progress("Checking Presets...");
+        sc.check_presets(&cores, &inst_rel);
+    }
 
     // orphan ROMs - only in platforms that actually use instance JSONs
-    crate::say("Checking for orphan ROMs...");
-    for plat in &inst_platforms {
-        let walked = sc.fs.walk(&format!("Assets/{plat}"), &|n| sc.ign.core(n));
-        for (dirpath, files) in walked {
-            for fnm in files {
-                if ROM_EXTS.iter().any(|e| ends_ci(&fnm, e)) && !sc.skip_file(&fnm) {
-                    n_rom += 1;
-                    let full = join(&dirpath, &fnm);
-                    if !referenced.contains(&full) {
-                        sc.add("Orphan ROMs (no JSON uses them)", full.clone(), ps![full]);
+    if !opts.no_orphans {
+        progress("Checking for orphan ROMs...");
+        for plat in &inst_platforms {
+            let walked = sc.fs.walk(&format!("Assets/{plat}"), &|n| sc.ign.core(n));
+            for (dirpath, files) in walked {
+                for fnm in files {
+                    if rom_exts.iter().any(|e| ends_ci(&fnm, e)) && !sc.skip_file(&fnm) {
+                        n_rom += 1;
+                        let full = join(&dirpath, &fnm);
+                        if !referenced.contains(&full) {
+                            sc.add("Orphan ROMs (no JSON uses them)", full.clone(), ps![full]);
+                        }
                     }
                 }
             }
@@ -905,8 +979,8 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
             sc.ignored.entry("Ignored cores".to_string()).or_default().insert(n.clone());
         }
     }
-    if filt.is_empty() {
-        // with a platform filter many entries can't match, so skip the check
+    if filt.is_empty() && !opts.no_cores {
+        // with a platform filter or --no-cores many entries can't match, so skip the check
         for raw in sc.ign.unmatched() {
             sc.notes.push("Ignore list entries that matched nothing", raw);
         }
@@ -925,7 +999,7 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
     skipping.push("._* files");
 
     let mut lines: Vec<String> = vec![
-        "Scanned Pocket SD card".to_string(),
+        format!("Scanned {}", opts.root_label),
         format!("  Skipping: {}", skipping.join(", ")),
         match &inputs.ignore_src {
             Some(src) => format!("  Ignore list: {src} ({n_entries} entries)"),
@@ -962,7 +1036,10 @@ pub fn run(opts: &Opts, inputs: Inputs) -> Result<Output, String> {
     }
     if !sc.ignored.is_empty() {
         let src = match &inputs.ignore_src {
-            Some(s) => basename(s).to_string(),
+            Some(s) => Path::new(s)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| basename(s).to_string()),
             None => "the ignore list".to_string(),
         };
         lines.push(format!("---- Ignored via {src} (not counted as problems) ----"));

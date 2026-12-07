@@ -1,4 +1,17 @@
 [workspace]
-members = ["demo_host", "plugin"]
-
+members = ["core", "cli", "plugin", "demo_host"]
+# `cargo build` / `cargo test` with no -p builds just the shared code and the command-line tool
+default-members = ["core", "cli"]
 resolver = "2"
+
+# The ONE version number for everything (command-line tool, plugin, report header).
+# Bump it here when you release, and add an entry to CHANGELOG.txt.
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+license = "MIT"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

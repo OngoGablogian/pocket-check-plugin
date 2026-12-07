@@ -1,0 +1,13 @@
+[package]
+name = "pocket-check-cli"
+description = "Pocket-Check command-line tool (replaces Pocket-Check.py)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "Pocket-Check"
+path = "src/main.rs"
+
+[dependencies]
+pocket-check-core = { path = "../core" }

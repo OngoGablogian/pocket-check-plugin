@@ -1,0 +1,12 @@
+[package]
+name = "pocket-check-core"
+description = "Pocket-Check's checks and report, shared by the command-line tool and the plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "pocket_check_core"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

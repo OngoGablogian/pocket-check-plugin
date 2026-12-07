@@ -1,0 +1,135 @@
+name: Build
+
+# Builds the command-line tool (Windows, macOS, Linux) and the plugin (plugin.wasm) together.
+#  - every push / pull request: runs the tests and builds everything; the files are kept as
+#    downloadable "artifacts" on the run's page (Actions tab) so you can try a build before releasing
+#  - publishing a GitHub release: also attaches everything to that release
+#    (plugin.wasm + plugin.json for pupdate / Pocket Sync, and a .zip per platform for the tool)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+      - run: cargo test -p pocket-check-core -p pocket-check-cli
+
+  plugin:
+    name: Plugin (plugin.wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup target add wasm32-wasip1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: wasm-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+      - run: cargo build -p plugin --target wasm32-wasip1 --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: |
+            target/wasm32-wasip1/release/plugin.wasm
+            target/wasm32-wasip1/release/plugin.json
+
+  cli:
+    name: Tool (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+          - name: linux-x64
+            os: ubuntu-latest
+            targets: x86_64-unknown-linux-musl
+          - name: macos-universal
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - name: Add targets
+        shell: bash
+        run: for t in ${{ matrix.targets }}; do rustup target add $t; done
+      - name: musl tools (static Linux build)
+        if: matrix.name == 'linux-x64'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cli-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Build
+        shell: bash
+        run: for t in ${{ matrix.targets }}; do cargo build -p pocket-check-cli --release --target $t; done
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/Pocket-Check
+          case "${{ matrix.name }}" in
+            windows-x64)     cp target/x86_64-pc-windows-msvc/release/Pocket-Check.exe dist/Pocket-Check/ ;;
+            linux-x64)       cp target/x86_64-unknown-linux-musl/release/Pocket-Check dist/Pocket-Check/ ;;
+            macos-universal) lipo -create -output dist/Pocket-Check/Pocket-Check \
+                               target/aarch64-apple-darwin/release/Pocket-Check \
+                               target/x86_64-apple-darwin/release/Pocket-Check ;;
+          esac
+          cp README.md CHANGELOG.txt LICENSE dist/Pocket-Check/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pocket-Check-${{ matrix.name }}
+          path: dist/Pocket-Check
+
+  release:
+    name: Attach to release
+    if: github.event_name == 'release'
+    needs: [test, plugin, cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Zip the tool and upload everything
+        env:
+          GITHUB_TOKEN: ${{ github.TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir upload
+          cp artifacts/plugin/plugin.wasm artifacts/plugin/plugin.json upload/
+          for d in artifacts/Pocket-Check-*; do
+            name=$(basename "$d")                      # Pocket-Check-windows-x64
+            chmod +x "$d"/Pocket-Check 2>/dev/null || true
+            (cd "$d" && zip -r "$GITHUB_WORKSPACE/upload/${name/Pocket-Check-/Pocket-Check-$TAG-}.zip" .)
+          done
+          ls -l upload
+          gh release upload "$TAG" upload/* --clobber --repo "$GITHUB_REPOSITORY"

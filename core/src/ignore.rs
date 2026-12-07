@@ -5,6 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 pub const IGNORE_NAME: &str = "Pocket-Check-Ignore.txt";
+/// Names used by older versions of the script (v0.5.3 / v0.4.0-v0.5.2); their entries are
+/// carried over when a new ignore list is created next to the command-line tool.
+pub const LEGACY_IGNORE_NAMES: [&str; 2] = ["Ignore-Cores.txt", "ignore_cores.txt"];
 
 pub const DEFAULT_IGNORE_TEXT: &str = r##"# Pocket-Check-Ignore.txt - things that Pocket-Check should ignore.
 # (Created automatically because this file was missing.)
@@ -140,5 +143,22 @@ impl IgnoreList {
     pub fn unmatched(&self) -> Vec<String> {
         let used = self.used.borrow();
         self.entries.iter().filter(|e| !used.contains(*e)).cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_match() {
+        let e = parse_ignore_list("\u{feff}# c\nMazamars312.PC Engine CD  # note\n\"Assets/ng/common/uni-bios_4_0.rom\"\nfoo[12].rom\n");
+        assert_eq!(e, vec!["Mazamars312.PC Engine CD", "Assets/ng/common/uni-bios_4_0.rom", "foo[12].rom"]);
+        let ign = IgnoreList::new(e);
+        assert!(ign.core("mazamars312.pc engine cd"));
+        assert!(ign.path("Assets/NG/common/uni-bios_4_0.rom"));
+        assert!(ign.path("Assets/x/y/foo2.rom"));
+        assert!(!ign.path("Assets/x/y/foo3.rom"));
+        assert!(ign.unmatched().is_empty());
     }
 }

@@ -1,13 +1,14 @@
 [package]
 name = "plugin"
-version = "0.2.1"
-edition = "2024"
+description = "Pocket-Check as an openFPGA pocket-plugin (plugin.wasm) for pupdate / Pocket Sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
+pocket-check-core = { path = "../core" }
 extism-pdk = "1.3.0"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"

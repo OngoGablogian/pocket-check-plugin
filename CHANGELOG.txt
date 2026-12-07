@@ -1,10 +1,66 @@
-Pocket-Check (plugin) - Changelog
-=================================
-openFPGA Pocket updater plugin. Scans the Pocket SD card (Assets, Cores,
-Platforms, Presets) for missing / empty / orphaned / mismatched ROMs and
-instance .json files. Never changes games, cores or settings; it only writes its
-own report / ignore list files.
+Pocket-Check - Changelog
+========================
+Scans an Analogue Pocket SD card (openFPGA layout: Assets, Cores, Platforms, Presets)
+for missing / empty / orphaned / mismatched ROMs and instance .json files. Never
+changes games, cores or settings; it only writes its own report / ignore list files.
 
+Two builds from one codebase, always released together with the same version:
+  Pocket-Check (command-line tool, Windows / macOS / Linux) - replaces Pocket-Check.py
+  Pocket-Check plugin (plugin.wasm) for pupdate / Pocket Sync
+
+v0.3.0 - 2026-12-07
+  - New: Jotego core updater (tool and plugin). Checks the jotego.* cores already on
+    the card against jtbin (pocket/zips/jotego.<core>.zip) and updates only what you
+    have:
+      - game JSONs (Assets instance JSONs, Input and Interact presets) on the card are
+        compared with jtbin's; games in jtbin that aren't on the card are ignored
+      - JSONs are matched by file name inside the core's folder, so games moved out of
+        _alternatives are still found and are updated where they are on the card
+      - only content changes count (not formatting); the report shows what changed
+      - two ways to update: JSON files only, or JSON files and cores (/Cores/jotego.*);
+        .json files in the core folder (video.json etc.) also only count as changed when
+        their content differs, so files re-saved by other updaters aren't flagged
+      - video.json keeps the display modes (Pocket screen filters) on the card that
+        jtbin's file doesn't have, added by hand or by Pupdate; a difference that's only
+        extra display modes isn't counted as an update
+      - every replaced file is backed up first; /Platforms is never touched; nothing
+        is deleted; card JSONs that jtbin doesn't have are only reported
+      - tool: --jotego, --jotego-update json|cores, --core, --jotego-source (URL via
+        curl, or a local jtbin folder / folder of zips), --backup-dir; report in
+        Pocket-Check-Jotego-Report.txt
+      - plugin: "Check / update Jotego cores" menu; downloads from
+        raw.githubusercontent.com (added to plugin.json allowed_hosts); report and
+        Backups\ in the plugin's folder on the SD card
+  - New: compare two jtbin folders (tool only): --compare-jtbin OLD NEW reports cores
+    added / removed, games added / removed / moved (e.g. out of _alternatives) /
+    updated (with what changed), and core.json version changes, in
+    Pocket-Check-jtbin-Compare.txt
+  - The tool's double-click mode is now a menu: check a card, check / update the Jotego
+    cores, or compare two jtbin folders
+  - One codebase: the command-line tool and the plugin now share the same checks
+    (core/ in the repo), the same version number and this one changelog. A new check
+    or fix is written once and both builds get it. build.ps1 / build.sh build both,
+    and publishing a GitHub release builds and attaches both
+  - New command-line tool "Pocket-Check" (Pocket-Check.exe on Windows) replaces
+    Pocket-Check.py (last version v0.6.1). Same options, same report and ignore list
+    rules, and it doesn't need Python installed. Put it where Pocket-Check.py was and it
+    keeps using your existing Pocket-Check-Ignore.txt
+  - Run with no options (e.g. double-clicked) it asks for the SD card path and waits
+    for Enter at the end so the window stays open
+  - Command-line options that the plugin port had dropped are back for both builds:
+    --crc and crc32 manifest entries, --rom-ext, --no-orphans, --no-cores (plus --out
+    and --no-report in the tool)
+  - Ignore list wildcards now support [abc], [a-z] and [!abc] sets as well as * and ?
+    (as Pocket-Check.py did), in the tool and the plugin
+  - Plugin: a Pocket-Check-Manifest.json with crc32 entries now also checks CRC32s
+    (sizes only before)
+  - Report: the "Platform filter" line (shown by the plugin) is now in the tool's report
+    too; the date in the report header is in UTC
+  - Report sections appear in a fixed order (Python's order could change with the
+    order the file system listed files in); the lines in each section are unchanged
+
+Plugin history (before the merge)
+---------------------------------
 v0.2.1 - 2026-11-07
   - Fixed: the report and ignore list were being written to the updater's private
     "host" folder on the computer (v0.2.0), but pupdate runs from the SD card and
@@ -68,3 +124,119 @@ v0.1.0 - 2026-11-07
     --no-orphans, --no-cores, --out, --no-report
   - Ignore-list wildcards support * and ? only (no [abc] sets)
   - Old Ignore-Cores.txt / ignore_cores.txt files are not carried over
+
+Pocket-Check.py history (before the merge; formerly Pocket-Arcade-Check)
+-----------------------------------------------------------------------
+Note: the script's own v0.1.0 - v0.6.1 numbering is separate from the version
+numbers above.
+
+v0.6.1 - 2026-11-04
+  - Report: ignored files are now in one "== Ignored files (N) ==" section,
+    alphabetized (case-insensitive), instead of one section per file extension
+    (files with no extension are included). "Ignored cores" and "Ignored folders"
+    stay separate
+
+v0.6.0 - 2026-11-04
+  - Renamed script from Pocket-Arcade-Check.py to Pocket-Check.py
+  - Default file names renamed to match:
+      report:      Pocket-Arcade-Check-Report.txt -> Pocket-Check-Report.txt
+      ignore list: Ignore-Cores.txt               -> Pocket-Check-Ignore.txt
+  - The ignore list can now ignore any reported file or folder, not just cores.
+    One entry per line (# comments, * and ? wildcards, case-insensitive):
+      core folder name   e.g. Mazamars312.PC Engine CD   (as before)
+      path from SD root  e.g. Assets/ng/common/uni-bios_4_0.rom  (a folder covers
+                         everything inside it; Cores/<name> also ignores the core)
+      bare file name     e.g. uni-bios_4_0.rom  (matches that file anywhere)
+    Works for every kind of report line: missing / empty / orphan ROMs, case and
+    size/CRC mismatches, bad JSON, missing core files, platform and preset problems
+  - Report has a new "---- Ignored via <file> ----" block with one section per kind:
+    "== Ignored cores (N) ==", "== Ignored folders (N) ==" and one section per file
+    type, e.g. "== Ignored .rom files (N) ==", "== Ignored .json files (N) ==",
+    listing the cores / paths that were hidden
+  - "Ignore list entries that matched nothing" note (replaces the cores-only note;
+    not shown with --no-cores or -p)
+  - First run creates Pocket-Check-Ignore.txt with updated instructions; entries from
+    an older Ignore-Cores.txt / ignore_cores.txt are carried over (old file left in place)
+  - Case-mismatch lines can be ignored per file as well as per folder / JSON
+
+v0.5.3 - 2026-11-03
+  - Default file names now match the script name case:
+      report:      pocket_check_report.txt -> Pocket-Arcade-Check-Report.txt
+      ignore list: ignore_cores.txt        -> Ignore-Cores.txt
+  - If Ignore-Cores.txt doesn't exist next to the script, it is created with
+    instructions and an example (commented out); the report notes that it was created
+  - If an old ignore_cores.txt exists, its contents are copied into the new
+    Ignore-Cores.txt (the old file is left in place)
+  - Not created with --no-ignore or when --ignore-file points at a missing file
+    (that is still an error); a failed write only prints a warning
+  - Updated --out / --ignore-file help text and the usage notes
+
+v0.5.2 - 2026-11-02
+  - Renamed script from pocket_arcade_check.py to Pocket-Arcade-Check.py
+  - Added CHANGELOG.txt
+  - Added coinopkey.bin and coinopkey.json to the always-ignored beta files
+    (also ignores the "coinopkey" platform: /Assets/coinopkey, /Platforms/coinopkey.json,
+    data.json slots), same as jtpatreon
+  - Report header and usage examples now use the new script name
+
+v0.5.1 - 2026-11-02
+  - "Missing ROMs" message now shows the path under common/ where the file is
+    expected (plus how many other locations were tried) instead of a confusing
+    doubled folder path
+
+v0.5.0 - 2026-11-02
+  - Analogizer / CRT config items ignored by default: crtcfg.bin, analogizer.bin,
+    analogizer.json, /Assets/analogizer and the "analogizer" platform
+  - Added --include-analogizer to check them
+  - jtpatreon items always ignored: jtpatreon.bin, jtpatreon.json and the
+    "jtpatreon" platform (Assets, Platforms, data.json slots)
+  - Report header lists what is being skipped
+
+v0.4.1 - 2026-11-02
+  - Case-mismatch report now shows the path the JSON asks for vs the path on the
+    card, one line per folder with the affected files, instead of one line per file
+
+v0.4.0 - 2026-11-02
+  - Added ignore list: ignore_cores.txt next to the script (one core folder name
+    per line, # comments, * wildcards, case-insensitive), for console cores that
+    don't use instance .json files
+  - Ignored cores are skipped in Cores, Assets/<platform>/<core>, Presets/<core>
+    and in platforms used only by ignored cores
+  - Added --ignore-file PATH and --no-ignore
+  - Report lists ignored cores and ignore-list entries that match no installed core
+
+v0.3.3 - 2026-11-02
+  - Files and folders starting with "._" (macOS AppleDouble) are always ignored
+
+v0.3.2 - 2026-11-02
+  - Writes a full .txt report by default (pocket_check_report.txt in the current
+    folder) with the scan date and command line
+  - Added --out PATH and --no-report
+
+v0.3.1 - 2026-11-02
+  - .sav files ignored by default (never reported missing/empty/orphaned)
+  - Added --include-sav to check them
+
+v0.3.0 - 2026-11-02
+  - Presets checks based on the real layout:
+    Presets/<Author.Core>/{Interact,Input}/<platform>/<Author.Core>/<game>.json
+    (top-level key and magic, orphan presets, instance JSONs missing a preset)
+  - Secondary platforms (e.g. jtpatreon) reported as notes instead of problems
+  - "Missing ROMs" message lists the folders searched
+
+v0.2.0 - 2026-11-02
+  - Now reads Cores, Assets, Platforms and Presets and cross-checks them:
+      Cores: folder naming, definition files, core.json author/shortname,
+             bitstreams, fixed-filename data.json slots (BIOS etc.)
+      Platforms: json present and valid, naming rules, image, unused platform jsons
+      Presets: every .json parses
+  - Report separates problems from notes (notes don't affect the exit code)
+  - -p/--platform now also filters cores, platforms and presets
+
+v0.1.0 - 2026-11-02
+  - First version: recursively scans /Assets for instance .json files and checks
+      missing ROMs, case mismatches, empty ROMs, orphan ROMs,
+      invalid instance JSON (magic, slot limits, duplicate ids)
+  - Basic /Cores checks (folder naming, core.json / data.json present, platform folder exists)
+  - Optional --manifest (size / CRC32 per ROM filename) and --crc
+  - Options: -p/--platform, --rom-ext, --no-orphans, --no-cores, --out
