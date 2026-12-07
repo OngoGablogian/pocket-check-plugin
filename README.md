@@ -178,6 +178,16 @@ Plugin: choose **Check / update Jotego cores**. It downloads and checks, shows t
 asks **Update JSON files only**, **Update JSON files and cores** or **Don't change anything**. Backups go in the
 plugin's folder on the SD card, under `Backups\`.
 
+### Undoing an update
+
+Each update makes its own backup folder, named after the date and time (UTC). The report says which one. It holds
+**only the files that update replaced**, in the same folder layout as on the card, for example
+`Backups\2026-12-07_221151\Assets\jtcps1\jotego.jtcps1\Final Fight (World, set 1).json`.
+
+To undo, copy the contents of that folder (`Assets`, `Presets` and/or `Cores`) onto the SD card root and let the
+folders **merge**, choosing to replace the files that already exist. Don't replace whole folders: the backup only
+has the files that were changed, so replacing a folder would delete every other game, preset and ROM in it.
+
 ## Comparing two jtbin folders
 
 Command-line tool only (the plugin can only see the SD card). Point it at an older and a newer copy of jtbin (the

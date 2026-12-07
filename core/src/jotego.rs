@@ -797,8 +797,13 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
         lines.push(String::new());
     }
 
+    // renamed files: their own section when some of them have updates, otherwise just a note
+    const RENAMED: &str = "Renamed on your card, matched to jtbin by ROM (kept under your name)";
     let renamed: Vec<String> = plans.iter().flat_map(|p| p.renamed.iter().cloned()).collect();
-    section(&mut lines, "Renamed on your card, matched to jtbin by ROM (updated under your name)", &renamed);
+    let renamed_updates = plans.iter().flat_map(|p| p.json.iter()).any(|j| j.renamed_from.is_some());
+    if renamed_updates {
+        section(&mut lines, RENAMED, &renamed);
+    }
 
     let errors: Vec<String> = plans.iter().filter_map(|p| p.error.as_ref().map(|e| format!("{}: {e}", p.core))).collect();
     section(&mut lines, "Couldn't check", &errors);
@@ -813,8 +818,10 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
         .iter()
         .flat_map(|p| p.bad_upstream.iter().map(move |b| format!("{}: {b}", p.core)))
         .collect();
-    if !up_to_date.is_empty() || !gone.is_empty() || !bad.is_empty() {
+    let renamed_note: &[String] = if renamed_updates { &[] } else { &renamed };
+    if !up_to_date.is_empty() || !gone.is_empty() || !bad.is_empty() || !renamed_note.is_empty() {
         lines.push("---- Notes (nothing to do) ----".to_string());
+        section(&mut lines, RENAMED, renamed_note);
         section(&mut lines, "Up to date", &up_to_date);
         section(&mut lines, "JSON files on the card that couldn't be matched to jtbin (left alone)", &gone);
         section(&mut lines, "jtbin JSON files that aren't valid JSON (skipped)", &bad);

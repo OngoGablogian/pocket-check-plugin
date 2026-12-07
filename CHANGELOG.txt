@@ -19,7 +19,8 @@ v0.3.0 - 2026-12-07
       - renamed game JSONs (e.g. renamed to the MAME name) are matched to the jtbin game
         that loads the same ROM file(s); their Input / Interact presets follow them by
         file name; updates keep your file name; every rename match is listed in the
-        report (own section, and labelled under JSON updates and Written). Unclear
+        report (own section, or under Notes when none of them changed; labelled
+        under JSON updates and Written). Unclear
         cases are left alone, with the reason in the report
       - JSON files that can't be matched are listed with the reason
       - only content changes count (not formatting); the report shows what changed
