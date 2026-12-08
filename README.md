@@ -71,6 +71,7 @@ Download the zip for your system from the latest release (`Pocket-Check-vX.Y.Z-w
 Pocket-Check E:\
 Pocket-Check /Volumes/POCKET -p "jt*" -p arcade
 Pocket-Check E:\ --manifest expected.json --crc --out report.txt
+Pocket-Check E:\ -m expected.json --crc -o report.txt   (same, with short options)
 ```
 
 On Windows you can also just double-click `Pocket-Check.exe`: it shows a menu (check a card, check / update the
@@ -81,16 +82,16 @@ because it isn't signed; Windows may show a SmartScreen "unknown publisher" warn
 | --- | --- |
 | `-p`, `--platform ID` | Only check these platform ids / `/Assets` folders (globs ok, repeatable). Default: all |
 | `--rom-ext EXTS` | Comma list of extensions treated as ROMs for the orphan check (default `.rom`) |
-| `--manifest PATH` | JSON of expected size / crc32 per ROM file name (see below) |
+| `-m`, `--manifest PATH` | JSON of expected size / crc32 per ROM file name (see below) |
 | `--crc` | Compute CRC32s for manifest entries that have one (slower) |
-| `--ignore-file PATH` | Use another ignore list (default: `Pocket-Check-Ignore.txt` next to the program, created if missing) |
+| `-i`, `--ignore-file PATH` | Use another ignore list (default: `Pocket-Check-Ignore.txt` next to the program, created if missing) |
 | `--no-ignore` | Don't use an ignore list |
 | `--include-analogizer` | Also check Analogizer/CRT config items |
 | `--include-sav` | Also check `.sav` files |
 | `--no-orphans` | Skip the orphan ROM check |
 | `--no-cores` | Skip the Cores / Platforms / Presets checks |
-| `--out PATH` | Where to write the report (default `Pocket-Check-Report.txt` in the current folder) |
-| `--no-report` | Only print, don't write a report file |
+| `-o`, `--out PATH` | Where to write the report (default `Pocket-Check-Report.txt` in the current folder) |
+| `-n`, `--no-report` | Only print, don't write a report file |
 | `-V`, `--version` | Show the version |
 
 The exit code is 1 if any problems are found (notes don't count), so it can be used in scripts.
@@ -166,18 +167,19 @@ Pocket-Check E:\ --jotego-update json             update the game JSONs
 Pocket-Check E:\ --jotego-update cores            update the game JSONs and the cores
 Pocket-Check E:\ --jotego --core jt1942 --core "jtcps*"   only some cores
 Pocket-Check E:\ --jotego --jotego-source D:\jtbin   use a local jtbin copy instead of downloading
+Pocket-Check E:\ -u cores -c jtcps1 -r              short options: update jtcps1, using jtbin's display modes
 ```
 
 | Option | What it does |
 | --- | --- |
-| `--jotego` | Check what jtbin has updated; changes nothing |
-| `--jotego-update json\|cores` | Check and update: `json` = game JSONs only, `cores` = game JSONs and core files |
-| `--core NAME` | Only these cores (`jt1942`, `jotego.jt1942`, globs ok; repeatable) |
-| `--jotego-source SRC` | A URL (default: jtbin's `pocket/zips` on GitHub, downloaded with `curl`, which comes with Windows 10/11, macOS and Linux) or a local folder: a jtbin checkout, its `pocket/zips` or `pocket/raw` folder, or a folder of `jotego.*.zip` files |
-| `--backup-dir PATH` | Folder for backups of replaced files; each run gets its own `<date_time>` folder inside it (default `Pocket-Check-Backups` next to the program) |
-| `--replace-display-modes` | Use jtbin's `video.json` as it is when updating cores, instead of keeping your extra display modes |
+| `-j`, `--jotego` | Check what jtbin has updated; changes nothing |
+| `-u`, `--jotego-update json\|cores` | Check and update: `json` = game JSONs only, `cores` = game JSONs and core files |
+| `-c`, `--core NAME` | Only these cores (`jt1942`, `jotego.jt1942`, globs ok; repeatable) |
+| `-s`, `--jotego-source SRC` | A URL (default: jtbin's `pocket/zips` on GitHub, downloaded with `curl`, which comes with Windows 10/11, macOS and Linux) or a local folder: a jtbin checkout, its `pocket/zips` or `pocket/raw` folder, or a folder of `jotego.*.zip` files |
+| `-b`, `--backup-dir PATH` | Folder for backups of replaced files; each run gets its own `<date_time>` folder inside it (default `Pocket-Check-Backups` next to the program) |
+| `-r`, `--replace-display-modes` | Use jtbin's `video.json` as it is when updating cores, instead of keeping your extra display modes |
 
-The report is written to `Pocket-Check-Jotego-Report.txt` (or `--out`).
+The report is written to `Pocket-Check-Jotego-Report.txt` (or `-o` / `--out`).
 
 Plugin: choose **Check / update Jotego cores**. It downloads and checks, shows the report, and if there are updates
 asks **Update JSON files only**, **Update JSON files and cores (keep my extra display modes)**, **Update JSON files
@@ -217,9 +219,10 @@ jtbin folder itself, its `pocket` folder or `pocket/raw`):
 
 ```text
 Pocket-Check --compare-jtbin D:\jtbin-old D:\jtbin-new
+Pocket-Check -d D:\jtbin-old D:\jtbin-new            (same, short form)
 ```
 
-It compares the Pocket Assets instance JSONs and writes `Pocket-Check-jtbin-Compare.txt` (or `--out`) with:
+It compares the Pocket Assets instance JSONs and writes `Pocket-Check-jtbin-Compare.txt` (or `-o` / `--out`) with:
 
 - **Cores added / removed** (with how many games they have)
 - **Games added / removed**, including the games of added / removed cores

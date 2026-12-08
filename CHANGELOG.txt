@@ -9,6 +9,10 @@ Two builds from one codebase, always released together with the same version:
   Pocket-Check plugin (plugin.wasm) for pupdate / Pocket Sync
 
 v0.3.0 - 2026-12-07
+  - New: short forms for the most-used tool options: -o --out, -n --no-report,
+    -i --ignore-file, -m --manifest, -j --jotego, -u --jotego-update, -c --core,
+    -s --jotego-source, -b --backup-dir, -r --replace-display-modes, -d --compare-jtbin
+    (-p --platform, -h and -V as before)
   - New: Jotego core updater (tool and plugin). Checks the jotego.* cores already on
     the card against jtbin (pocket/zips/jotego.<core>.zip) and updates only what you
     have:

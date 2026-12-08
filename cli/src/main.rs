@@ -19,8 +19,8 @@ use std::process::{Command, ExitCode};
 
 const HELP: &str = "\
 usage: Pocket-Check [options] SD_ROOT
-       Pocket-Check SD_ROOT --jotego [--jotego-update json|cores] [Jotego options]
-       Pocket-Check --compare-jtbin OLD_JTBIN NEW_JTBIN [--out PATH]
+       Pocket-Check SD_ROOT -j [-u json|cores] [Jotego options]
+       Pocket-Check -d OLD_JTBIN NEW_JTBIN [-o PATH]
 
 Check an Analogue Pocket SD card (Assets, Cores, Platforms, Presets), update the Jotego
 cores on it from jtbin, or compare two jtbin folders.
@@ -31,19 +31,20 @@ positional arguments:
 options:
   -h, --help            show this help and exit
   -V, --version         show the version and exit
-  --out PATH            where to write the .txt report (default: Pocket-Check-Report.txt,
+  -o, --out PATH        where to write the .txt report (default: Pocket-Check-Report.txt,
                         Pocket-Check-Jotego-Report.txt or Pocket-Check-jtbin-Compare.txt
                         in the current folder)
-  --no-report           don't write a report file, only print
+  -n, --no-report       don't write a report file, only print
 
 card check options:
   -p, --platform ID     only check these platform ids / /Assets folders (glob ok,
                         repeatable). Default: all
   --rom-ext EXTS        comma list of extensions treated as ROMs for the orphan
                         check (default .rom)
-  --manifest PATH       JSON of expected size/crc32 per ROM filename
+  -m, --manifest PATH   JSON of expected size/crc32 per ROM filename
   --crc                 compute CRC32 for manifest entries that have one (slower)
-  --ignore-file PATH    text file listing cores / paths / file names to ignore
+  -i, --ignore-file PATH
+                        text file listing cores / paths / file names to ignore
                         (default: Pocket-Check-Ignore.txt next to this program,
                         created if missing)
   --no-ignore           don't use an ignore list
@@ -55,25 +56,28 @@ card check options:
 
 Jotego core updates (only the jotego.* cores and game JSONs already on the card;
 /Platforms is never changed and nothing is deleted):
-  --jotego              check what jtbin has updated; changes nothing
-  --jotego-update WHAT  check and update: 'json' = game JSONs (Assets, Input,
+  -j, --jotego          check what jtbin has updated; changes nothing
+  -u, --jotego-update WHAT
+                        check and update: 'json' = game JSONs (Assets, Input,
                         Interact) only, 'cores' = game JSONs and /Cores files.
                         Replaced files are backed up first
-  --core NAME           only these cores, e.g. jt1942 or jotego.jtcps* (repeatable)
-  --jotego-source SRC   where the latest files come from: a URL (default
+  -c, --core NAME       only these cores, e.g. jt1942 or jotego.jtcps* (repeatable)
+  -s, --jotego-source SRC
+                        where the latest files come from: a URL (default
                         https://raw.githubusercontent.com/jotego/jtbin/master/pocket/zips,
                         downloaded with curl) or a local folder (jtbin checkout,
                         its pocket/zips or pocket/raw folder, or a folder of
                         jotego.*.zip files)
-  --backup-dir PATH     where replaced files are backed up (default:
-                        Pocket-Check-Backups/<date_time> next to this program)
-  --replace-display-modes
+  -b, --backup-dir PATH folder for backups of replaced files; each run gets its own
+                        <date_time> folder inside it (default: Pocket-Check-Backups
+                        next to this program)
+  -r, --replace-display-modes
                         use jtbin's video.json as it is when updating cores. By
                         default, display modes (screen filters) on the card that
                         jtbin's video.json doesn't have are kept
 
 jtbin compare:
-  --compare-jtbin OLD NEW
+  -d, --compare-jtbin OLD NEW
                         compare two jtbin folders (jtbin itself, pocket or pocket/raw)
                         and report added / removed / moved / updated games and cores
 ";
@@ -113,6 +117,25 @@ fn usage_error(msg: &str) -> Parsed {
     Parsed::Exit(ExitCode::from(2))
 }
 
+/// Short options -> their long names.
+fn long_name(name: &str) -> &str {
+    match name {
+        "-o" => "--out",
+        "-n" => "--no-report",
+        "-p" => "--platform",
+        "-i" => "--ignore-file",
+        "-m" => "--manifest",
+        "-j" => "--jotego",
+        "-u" => "--jotego-update",
+        "-c" => "--core",
+        "-s" => "--jotego-source",
+        "-b" => "--backup-dir",
+        "-r" => "--replace-display-modes",
+        "-d" => "--compare-jtbin",
+        other => other,
+    }
+}
+
 fn parse_args(raw: &[String]) -> Parsed {
     let mut a = Args::default();
     let mut i = 0;
@@ -123,8 +146,9 @@ fn parse_args(raw: &[String]) -> Parsed {
             Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
             _ => (arg, None),
         };
+        let name = long_name(name);
         let n_values = match name {
-            "-p" | "--platform" | "--rom-ext" | "--manifest" | "--ignore-file" | "--out" | "--jotego-update"
+            "--platform" | "--rom-ext" | "--manifest" | "--ignore-file" | "--out" | "--jotego-update"
             | "--core" | "--jotego-source" | "--backup-dir" => 1,
             "--compare-jtbin" => 2,
             _ => 0,
@@ -157,7 +181,7 @@ fn parse_args(raw: &[String]) -> Parsed {
                 println!("Pocket-Check v{VERSION}");
                 return Parsed::Exit(ExitCode::SUCCESS);
             }
-            "-p" | "--platform" => a.platforms.extend(v),
+            "--platform" => a.platforms.extend(v),
             "--rom-ext" => a.rom_ext = v.next(),
             "--manifest" => a.manifest = v.next(),
             "--ignore-file" => a.ignore_file = v.next(),
