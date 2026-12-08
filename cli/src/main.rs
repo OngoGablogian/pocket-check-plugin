@@ -401,7 +401,8 @@ fn plan_all(root: &Path, a: &Args, source: &str) -> Vec<jotego::CorePlan> {
 
 fn backup_dir(a: &Args) -> PathBuf {
     match &a.backup_dir {
-        Some(d) => PathBuf::from(d),
+        // each run gets its own <date_time> folder so a later run never overwrites an earlier backup
+        Some(d) => PathBuf::from(d).join(jotego::stamp()),
         None => program_dir().join("Pocket-Check-Backups").join(jotego::stamp()),
     }
 }

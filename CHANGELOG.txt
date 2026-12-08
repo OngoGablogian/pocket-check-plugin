@@ -38,7 +38,8 @@ v0.3.0 - 2026-12-07
       - every replaced file is backed up first; /Platforms is never touched; nothing
         is deleted; card JSONs that jtbin doesn't have are only reported
       - tool: --jotego, --jotego-update json|cores, --core, --jotego-source (URL via
-        curl, or a local jtbin folder / folder of zips), --backup-dir; report in
+        curl, or a local jtbin folder / folder of zips), --backup-dir (each run gets its
+        own date_time folder inside it); report in
         Pocket-Check-Jotego-Report.txt
       - plugin: "Check / update Jotego cores" menu; downloads from
         raw.githubusercontent.com (added to plugin.json allowed_hosts); report and

@@ -174,7 +174,7 @@ Pocket-Check E:\ --jotego --jotego-source D:\jtbin   use a local jtbin copy inst
 | `--jotego-update json\|cores` | Check and update: `json` = game JSONs only, `cores` = game JSONs and core files |
 | `--core NAME` | Only these cores (`jt1942`, `jotego.jt1942`, globs ok; repeatable) |
 | `--jotego-source SRC` | A URL (default: jtbin's `pocket/zips` on GitHub, downloaded with `curl`, which comes with Windows 10/11, macOS and Linux) or a local folder: a jtbin checkout, its `pocket/zips` or `pocket/raw` folder, or a folder of `jotego.*.zip` files |
-| `--backup-dir PATH` | Where replaced files are backed up (default `Pocket-Check-Backups\<date_time>` next to the program) |
+| `--backup-dir PATH` | Folder for backups of replaced files; each run gets its own `<date_time>` folder inside it (default `Pocket-Check-Backups` next to the program) |
 | `--replace-display-modes` | Use jtbin's `video.json` as it is when updating cores, instead of keeping your extra display modes |
 
 The report is written to `Pocket-Check-Jotego-Report.txt` (or `--out`).
