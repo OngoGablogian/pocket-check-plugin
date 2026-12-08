@@ -359,8 +359,12 @@ fn jotego_plans(keep_modes: bool) -> Vec<jotego::CorePlan> {
 }
 
 /// Show the report in the log (summarised if long) and save it next to the plugin.
+fn jotego_full_report(text: &str) -> String {
+    format!("Pocket-Check v{VERSION} (plugin) - {}\n\n{text}\n", utc_timestamp())
+}
+
 fn show_jotego_report(text: &str) {
-    let full = format!("Pocket-Check v{VERSION} (plugin) - {}\n\n{text}\n", utc_timestamp());
+    let full = jotego_full_report(text);
     let saved = save(jotego::REPORT_NAME, full.as_bytes(), true);
     say("");
     if text.lines().count() <= MAX_LOG_LINES || saved.is_err() {
@@ -419,6 +423,9 @@ fn jotego_apply(mode: jotego::Mode, keep_modes: bool) {
     // the backup path is the sandbox path; say where that is on the card
     if let Some(d) = &applied.backup_dir {
         text = text.replace(d.as_str(), &show(d));
+    }
+    if let Some(Err(e)) = jotego::save_report_in_backup(&applied, &jotego_full_report(&text)) {
+        say(&format!("Could not save a copy of the report next to the backup folder: {e}"));
     }
     show_jotego_report(&text);
 }

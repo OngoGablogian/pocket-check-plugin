@@ -712,6 +712,21 @@ pub fn apply(card_root: &Path, plans: &[CorePlan], mode: Mode, backup_dir: &Path
     res
 }
 
+/// Where the copy of the report for a backup folder goes: next to it, as "<folder>-report.txt".
+/// Not inside it, so copying the backup's contents onto the card restores only card files.
+pub fn backup_report_path(backup_dir: &str) -> PathBuf {
+    let mut p = backup_dir.trim_end_matches(['/', '\\']).to_string();
+    p.push_str("-report.txt");
+    PathBuf::from(p)
+}
+
+/// Save a copy of the full report next to the backup folder, so every backup says what it
+/// holds. None when nothing was backed up.
+pub fn save_report_in_backup(applied: &Applied, full_report: &str) -> Option<std::io::Result<()>> {
+    let dir = applied.backup_dir.as_ref()?;
+    Some(write_atomic(&backup_report_path(dir), full_report.as_bytes()))
+}
+
 /// "2026-12-07_201930" (UTC) for backup folder names.
 pub fn stamp() -> String {
     crate::utc_timestamp().replace(" UTC", "").replace(':', "").replace(' ', "_")
@@ -875,7 +890,11 @@ pub fn report(plans: &[CorePlan], source: &str, card_label: &str, applied: Optio
         section(&mut lines, "Written", &written);
         section(&mut lines, "Not written", &a.failed);
         match &a.backup_dir {
-            Some(d) => lines.push(format!("{} replaced file(s) backed up to {d}", a.backups)),
+            Some(d) => lines.push(format!(
+                "{} replaced file(s) backed up to {d} (a copy of this report is next to it: {})",
+                a.backups,
+                backup_report_path(d).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            )),
             None => lines.push("No existing files were replaced, so nothing was backed up.".to_string()),
         }
         lines.push(format!("{} file(s) written, {} failed.", a.written.len(), a.failed.len()));

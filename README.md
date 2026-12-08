@@ -192,6 +192,10 @@ Each update makes its own backup folder, named after the date and time (UTC). Th
 **only the files that update replaced**, in the same folder layout as on the card, for example
 `Backups\2026-12-07_221151\Assets\jtcps1\jotego.jtcps1\Final Fight (World, set 1).json`.
 
+A copy of that update's report is saved next to its backup folder, e.g. `Backups\2026-12-07_221151-report.txt`, so
+you can always see what a backup holds and why each file was replaced. It sits outside the folder, so restoring the
+folder's contents only puts back card files.
+
 To undo, copy the contents of that folder (`Assets`, `Presets` and/or `Cores`) onto the SD card root and let the
 folders **merge**, choosing to replace the files that already exist. Don't replace whole folders: the backup only
 has the files that were changed, so replacing a folder would delete every other game, preset and ROM in it.

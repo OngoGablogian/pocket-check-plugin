@@ -258,6 +258,12 @@ fn finish_report(text: &str, a: &Args, default_name: &str) {
     finish_report_opt(text, a, default_name, true);
 }
 
+/// The report text with the version / time / command header.
+fn full_report(text: &str) -> String {
+    let command: Vec<String> = std::env::args().collect();
+    format!("Pocket-Check v{VERSION} - {}\nCommand: {}\n{}\n", utc_timestamp(), command.join(" "), text)
+}
+
 fn finish_report_opt(text: &str, a: &Args, default_name: &str, print_text: bool) {
     if print_text {
         println!("{text}");
@@ -266,8 +272,7 @@ fn finish_report_opt(text: &str, a: &Args, default_name: &str, print_text: bool)
         return;
     }
     let out_path = PathBuf::from(a.out.as_deref().unwrap_or(default_name));
-    let command: Vec<String> = std::env::args().collect();
-    let full = format!("Pocket-Check v{VERSION} - {}\nCommand: {}\n{}\n", utc_timestamp(), command.join(" "), text);
+    let full = full_report(text);
     match std::fs::write(&out_path, full) {
         Ok(()) => println!("\nReport written to {}", absolute(&out_path).display()),
         Err(e) => eprintln!("\nCould not write report file: {e}"),
@@ -489,6 +494,10 @@ fn run_jotego_apply(a: &Args, root: &Path, label: &str, source: &str, plans: Vec
     let s = jotego::summarize(&plans);
     let applied = jotego::apply(root, &plans, m, &backup_dir(a));
     let t = jotego::report(&plans, source, label, Some((m, &applied)));
+    // a copy goes next to the backup folder too (even with --no-report: it belongs to the backup)
+    if let Some(Err(e)) = jotego::save_report_in_backup(&applied, &full_report(&t)) {
+        eprintln!("Could not save a copy of the report next to the backup folder: {e}");
+    }
     finish_report(&t, a, jotego::REPORT_NAME);
     if !applied.failed.is_empty() || s.errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
