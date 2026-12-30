@@ -8,6 +8,12 @@ Two builds from one codebase, always released together with the same version:
   Pocket-Check (command-line tool, Windows / macOS / Linux) - replaces Pocket-Check.py
   Pocket-Check plugin (plugin.wasm) for pupdate / Pocket Sync
 
+v0.3.1 - 2026-12-29
+  - Fix (tool, macOS / Linux): folders dragged into Terminal at the menu's prompts weren't
+    found when their names had spaces, brackets or parentheses - Terminal adds backslashes
+    ("JOTEGO\ Cores\ \[9ad4f4e\]"), which are now removed when the path doesn't exist as
+    typed. Affected the jtbin comparison, the card path and --jotego-source. Windows was fine.
+
 v0.3.0 - 2026-12-07
   - New: each Jotego update saves a copy of its report next to its backup folder
     (<date_time>-report.txt), so every backup says what it holds (tool and plugin)

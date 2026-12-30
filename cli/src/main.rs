@@ -231,8 +231,31 @@ fn parse_args(raw: &[String]) -> Parsed {
 }
 
 /// `"E:\"` typed in cmd.exe arrives as `E:"` - drop stray quotes.
+/// Tidy a path the user typed or dragged in: trim spaces and surrounding quotes. On macOS and
+/// Linux, dragging a folder into Terminal escapes spaces and symbols with backslashes
+/// ("JOTEGO\ Cores\ \[9ad4f4e\]"); if the path doesn't exist as given, those are removed.
 fn clean_path(p: &str) -> String {
-    p.trim().trim_matches('"').trim_matches('\'').to_string()
+    let p = p.trim().trim_matches('"').trim_matches('\'').to_string();
+    if cfg!(windows) || !p.contains('\\') || Path::new(&p).exists() {
+        return p;
+    }
+    unescape_shell(&p)
+}
+
+/// "a\ b\[c\]" -> "a b[c]" (a backslash keeps the next character as it is).
+fn unescape_shell(p: &str) -> String {
+    let mut out = String::with_capacity(p.len());
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(n) = chars.next() {
+                out.push(n);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn absolute(p: &Path) -> PathBuf {
@@ -572,5 +595,31 @@ fn main() -> ExitCode {
         Parsed::Run(a) if a.compare.is_some() => run_compare(&a),
         Parsed::Run(a) if a.jotego || a.jotego_update.is_some() => run_jotego(&a, false),
         Parsed::Run(a) => run_check(&a),
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn unescapes_dragged_paths() {
+        assert_eq!(
+            unescape_shell(r"/Users/me/JOTEGO\ Analogue\ Pocket\ Cores\ \[9ad4f4e\]\ \(26-12-18\)/raw"),
+            "/Users/me/JOTEGO Analogue Pocket Cores [9ad4f4e] (26-12-18)/raw"
+        );
+        assert_eq!(unescape_shell(r"a\\b"), r"a\b");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn clean_path_keeps_real_paths() {
+        let dir = std::env::temp_dir().join("pc test [x] (y)");
+        std::fs::create_dir_all(&dir).unwrap();
+        let shown = dir.display().to_string();
+        assert_eq!(clean_path(&format!("'{shown}' ")), shown);
+        let escaped = shown.replace(' ', "\\ ").replace('[', "\\[").replace(']', "\\]").replace('(', "\\(").replace(')', "\\)");
+        assert_eq!(clean_path(&format!("{escaped} ")), shown);
+        let _ = std::fs::remove_dir(&dir);
     }
 }
